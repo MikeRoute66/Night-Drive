@@ -35,7 +35,10 @@ jobs:
           mkdir -p docs
           touch docs/.gdignore
           /tmp/godot/Godot_v4.5.1-stable_linux.x86_64 --headless --editor --import
-          /tmp/godot/Godot_v4.5.1-stable_linux.x86_64 --headless --export-release Web docs/index.html
+          # Version the generated asset URLs so a new launcher cannot load cached game code.
+          build="night-drive-${GITHUB_SHA:0:12}"
+          /tmp/godot/Godot_v4.5.1-stable_linux.x86_64 --headless --export-release Web "docs/$build.html"
+          mv "docs/$build.html" docs/index.html
           touch docs/.nojekyll
       - uses: actions/upload-pages-artifact@v3
         with:
