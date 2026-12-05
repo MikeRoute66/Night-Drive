@@ -17,7 +17,7 @@ Open `project.godot` in Godot 4.5.1 and press F6 with `main.tscn` open, or press
 | R | | Reset the coupe to the shop |
 | Esc | Release the mouse | Release the mouse |
 
-Driving uses a cockpit camera. The pixel effect follows a clockwise square spiral from the center of the view. Pixels turn black when they fall below the running brightness maximum. The filter tolerates larger brightness drops near the center to keep the area in front of the player visible.
+Driving uses a cockpit camera. The pixel effect scans every row inward from both edges. Each half keeps its own running brightness maximum and turns dimmer pixels black. Nearby brightness values count as ties.
 
 ## GitHub Pages
 

@@ -1,51 +1,34 @@
 shader_type canvas_item;
 render_mode unshaded;
 
-#include "res://spiral.gdshaderinc"
-
 uniform highp sampler2D scene_frame : filter_nearest, repeat_disable;
-uniform sampler2D maxima_32 : filter_nearest, repeat_disable;
-uniform sampler2D maxima_1024 : filter_nearest, repeat_disable;
-uniform sampler2D maxima_32768 : filter_nearest, repeat_disable;
-uniform sampler2D maxima_1048576 : filter_nearest, repeat_disable;
+uniform sampler2D preceding : filter_nearest, repeat_disable;
 
-float earlier_max(sampler2D buffer, highp int first, highp int stop, float threshold) {
-	float maximum = 0.0;
-	for (highp int i = first; i < stop && maximum <= threshold; i++) {
-		maximum = max(maximum, read_score(buffer, i));
-	}
-	return maximum;
+float brightness(highp vec3 color) {
+	highp ivec3 rgb = ivec3(floor(color * 255.0 + 0.5));
+	return float((rgb.r * 2126 + rgb.g * 7152 + rgb.b * 722 + 20000) / 40000);
+}
+
+float unpack_score(vec2 value) {
+	vec2 digits = floor(value * 15.0 + 0.5);
+	return digits.x * 16.0 + digits.y;
 }
 
 void fragment() {
 	ivec2 size = textureSize(scene_frame, 0);
 	ivec2 at = min(ivec2(UV * vec2(size)), size - ivec2(1));
-	ivec2 from_center = at - (size - 1) / 2;
-	highp int rank = spiral_rank(from_center);
+	int blocks_per_half = (size.x + 63) / 64;
+	bool from_right = at.x >= (size.x + 1) / 2;
+	int distance_from_edge = from_right ? size.x - 1 - at.x : at.x;
+	int block = distance_from_edge / 32;
+	int buffer_x = block + (from_right ? blocks_per_half : 0);
 	vec3 original = texelFetch(scene_frame, at, 0).rgb;
 	float score = brightness(original);
-	// Accept larger brightness drops near the crosshair so the focal area stays legible.
-	float focus_radius = 0.42 * float(min(size.x, size.y));
-	float allowance = floor(64.0 * clamp(1.0 - length(vec2(from_center)) / focus_radius, 0.0, 1.0));
-	float threshold = score + allowance;
-	highp int group_4 = rank / 1048576;
-	highp int group_3 = rank / 32768;
-	highp int group_2 = rank / 1024;
-	highp int group_1 = rank / 32;
-
-	// Each level checks the preceding groups covered by neither the larger groups nor the pixel loop.
-	float maximum = earlier_max(maxima_1048576, 0, group_4, threshold);
-	if (maximum <= threshold) {
-		maximum = max(maximum, earlier_max(maxima_32768, group_4 * BLOCK_SIZE, group_3, threshold));
+	float maximum = unpack_score(texelFetch(preceding, ivec2(buffer_x, at.y), 0).rg);
+	// Each survivor equals or exceeds the brightest earlier pixel in its half-row.
+	for (int i = block * 32; i < distance_from_edge && maximum <= score; i++) {
+		int x = from_right ? size.x - 1 - i : i;
+		maximum = max(maximum, brightness(texelFetch(scene_frame, ivec2(x, at.y), 0).rgb));
 	}
-	if (maximum <= threshold) {
-		maximum = max(maximum, earlier_max(maxima_1024, group_3 * BLOCK_SIZE, group_2, threshold));
-	}
-	if (maximum <= threshold) {
-		maximum = max(maximum, earlier_max(maxima_32, group_2 * BLOCK_SIZE, group_1, threshold));
-	}
-	for (highp int i = group_1 * BLOCK_SIZE; i < rank && maximum <= threshold; i++) {
-		maximum = max(maximum, sample_score(scene_frame, size, i));
-	}
-	COLOR = vec4(threshold >= maximum ? original : vec3(0.0), 1.0);
+	COLOR = vec4(score >= maximum ? original : vec3(0.0), 1.0);
 }
