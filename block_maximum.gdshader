@@ -22,7 +22,10 @@ void fragment() {
 		if (start + i >= size.x) {
 			break;
 		}
-		maximum = max(maximum, brightness(texelFetch(scene_frame, ivec2(start + i, at.y), 0).rgb));
+		vec4 pixel = texelFetch(scene_frame, ivec2(start + i, at.y), 0);
+		if (pixel.a >= 0.5) {
+			maximum = max(maximum, brightness(pixel.rgb));
+		}
 	}
 	COLOR = vec4(pack_score(maximum), 0.0, 1.0);
 }

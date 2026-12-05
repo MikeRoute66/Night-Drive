@@ -13,6 +13,24 @@ grow_vertical = 2
 mouse_filter = 2
 script = ExtResource("2")
 
+[node name="Sky" type="SubViewportContainer" parent="."]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+stretch = true
+
+[node name="Backdrop" type="SubViewport" parent="Sky"]
+size = Vector2i(1280, 720)
+render_target_update_mode = 4
+own_world_3d = true
+
+[node name="Camera" type="Camera3D" parent="Sky/Backdrop"]
+current = true
+
 [node name="Game" type="SubViewportContainer" parent="."]
 layout_mode = 1
 anchors_preset = 15
@@ -23,13 +41,15 @@ grow_vertical = 2
 stretch = true
 
 [node name="Scene" type="SubViewport" parent="Game"]
+transparent_bg = true
 handle_input_locally = false
 size = Vector2i(1280, 720)
 render_target_update_mode = 4
 own_world_3d = true
 
-[node name="World" type="Node3D" parent="Game/Scene"]
+[node name="World" type="Node3D" parent="Game/Scene" node_paths=PackedStringArray("sky_camera")]
 script = ExtResource("1")
+sky_camera = NodePath("../../../Sky/Backdrop/Camera")
 
 [node name="Effect" type="ColorRect" parent="."]
 visible = false

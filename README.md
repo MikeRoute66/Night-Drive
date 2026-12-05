@@ -18,7 +18,7 @@ Open `project.godot` in Godot 4.5.1 and press F6 with `main.tscn` open, or press
 | R | | Reset the coupe to the shop |
 | Esc | Release the mouse | Release the mouse |
 
-Driving uses a cockpit camera. The pixel effect scans each full row from left to right and turns pixels black when they are dimmer than an earlier pixel in the row.
+Driving uses a cockpit camera. The pixel effect scans each full row from left to right and turns pixels black when they are dimmer than an earlier foreground pixel in the row. Sky pixels stay visible and never affect the sort.
 
 ## GitHub Pages
 

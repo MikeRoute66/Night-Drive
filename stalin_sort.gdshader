@@ -18,12 +18,22 @@ void fragment() {
 	ivec2 size = textureSize(scene_frame, 0);
 	ivec2 at = min(ivec2(UV * vec2(size)), size - ivec2(1));
 	int block = at.x / 32;
-	vec3 original = texelFetch(scene_frame, at, 0).rgb;
-	float score = brightness(original);
+	vec4 original = texelFetch(scene_frame, at, 0);
+	if (original.a < 0.5) {
+		discard;
+	}
+	float score = brightness(original.rgb);
 	float maximum = unpack_score(texelFetch(preceding, ivec2(block, at.y), 0).rg);
 	// Each survivor equals or exceeds the brightest earlier pixel on its row.
 	for (int x = block * 32; x < at.x && maximum <= score; x++) {
-		maximum = max(maximum, brightness(texelFetch(scene_frame, ivec2(x, at.y), 0).rgb));
+		vec4 pixel = texelFetch(scene_frame, ivec2(x, at.y), 0);
+		if (pixel.a >= 0.5) {
+			maximum = max(maximum, brightness(pixel.rgb));
+		}
 	}
-	COLOR = vec4(score >= maximum ? original : vec3(0.0), 1.0);
+	// Overlay only rejected pixels; the scene underneath supplies the original color.
+	if (score >= maximum) {
+		discard;
+	}
+	COLOR = vec4(0.0, 0.0, 0.0, 1.0);
 }

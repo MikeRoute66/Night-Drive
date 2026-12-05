@@ -11,6 +11,8 @@ var materials: Dictionary = {}
 var road: PackedVector3Array
 var player: CharacterBody3D
 var car: CharacterBody3D
+@export var sky_camera: Camera3D
+
 var camera: Camera3D
 var steering_wheel: Node3D
 var headlamps: Array[SpotLight3D] = []
@@ -98,6 +100,9 @@ func _make_lighting() -> void:
 	environment.fog_enabled = true
 	environment.fog_light_color = Color("#172635")
 	environment.fog_density = 0.008
+	# The foreground renders to a transparent viewport, so the sort can identify sky.
+	sky_camera.environment = environment.duplicate()
+	environment.background_mode = Environment.BG_COLOR
 	var world := WorldEnvironment.new()
 	world.environment = environment
 	add_child(world)
@@ -628,6 +633,8 @@ func _update_camera(delta: float) -> void:
 		camera.rotation = Vector3(pitch, yaw, 0.0)
 	var target_fov := 73.0 + absf(speed) * 0.28 if driving else 73.0
 	camera.fov = lerpf(camera.fov, target_fov, minf(delta * 5.0, 1.0))
+	sky_camera.rotation = camera.rotation
+	sky_camera.fov = camera.fov
 
 
 func _instance(parent: Node3D, mesh: Mesh, mat: Material) -> MeshInstance3D:
