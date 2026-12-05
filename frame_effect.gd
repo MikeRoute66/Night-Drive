@@ -32,7 +32,7 @@ func _input(event: InputEvent) -> void:
 
 
 func _resize_buffers() -> void:
-	var dimensions := Vector2i(ceili(scene_view.size.x / 32.0), scene_view.size.y)
+	var dimensions := Vector2i(scene_view.size.x, ceili(scene_view.size.y / 32.0))
 	blocks.size = dimensions
 	preceding.size = dimensions
 

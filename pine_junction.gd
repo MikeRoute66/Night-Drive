@@ -13,8 +13,6 @@ var player: CharacterBody3D
 var car: CharacterBody3D
 var camera: Camera3D
 var steering_wheel: Node3D
-var hud: Label
-var hint: Label
 var driving := false
 var yaw := PI
 var pitch := -0.07
@@ -32,7 +30,6 @@ func _ready() -> void:
 	_make_forest()
 	_make_car()
 	_make_player()
-	_make_hud()
 	_update_camera(0.0)
 
 
@@ -487,40 +484,6 @@ func _make_player() -> void:
 	camera.make_current()
 
 
-func _make_hud() -> void:
-	var ui := CanvasLayer.new()
-	add_child(ui)
-	var title := Label.new()
-	title.text = "PINE JUNCTION"
-	title.position = Vector2(25, 19)
-	title.add_theme_font_size_override("font_size", 22)
-	title.modulate = Color("#f2dcae")
-	ui.add_child(title)
-	var panel := PanelContainer.new()
-	panel.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_LEFT)
-	panel.offset_left = 23
-	panel.offset_bottom = -22
-	panel.grow_vertical = Control.GROW_DIRECTION_BEGIN
-	var style := StyleBoxFlat.new()
-	style.bg_color = Color("#141c17de")
-	style.content_margin_left = 15
-	style.content_margin_right = 15
-	style.content_margin_top = 9
-	style.content_margin_bottom = 9
-	style.border_width_left = 2
-	style.border_color = Color("#eab874")
-	panel.add_theme_stylebox_override("panel", style)
-	ui.add_child(panel)
-	var stack := VBoxContainer.new()
-	panel.add_child(stack)
-	hint = Label.new()
-	hint.modulate = Color("#f2dcae")
-	stack.add_child(hint)
-	hud = Label.new()
-	hud.add_theme_font_size_override("font_size", 15)
-	stack.add_child(hud)
-
-
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
 		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
@@ -593,7 +556,6 @@ func _physics_process(delta: float) -> void:
 		player.velocity.y -= 22.0 * delta
 		player.move_and_slide()
 	_update_camera(delta)
-	_update_hud()
 
 
 func _drive(delta: float, throttle: float, steering: float) -> void:
@@ -627,20 +589,6 @@ func _update_camera(delta: float) -> void:
 		camera.rotation = Vector3(pitch, yaw, 0.0)
 	var target_fov := 73.0 + absf(speed) * 0.28 if driving else 73.0
 	camera.fov = lerpf(camera.fov, target_fov, minf(delta * 5.0, 1.0))
-
-
-func _update_hud() -> void:
-	if driving:
-		hint.text = "%02d km/h    /    %s" % [roundi(absf(speed) * 3.6), "PAVED ROAD" if _distance_from_road(car.position) < ROAD_HALF_WIDTH else "OFF ROAD"]
-		hud.text = "WASD / Arrows  Drive     B  Brake     E  Exit at low speed     R  Reset     Space  Sort pixels"
-	else:
-		if Input.mouse_mode != Input.MOUSE_MODE_CAPTURED:
-			hint.text = "Click the scene to look around"
-		elif player.position.distance_to(car.position) <= 3.2:
-			hint.text = "E  Get in the coupe"
-		else:
-			hint.text = "On foot"
-		hud.text = "WASD / Arrows  Walk     Mouse  Look     Shift  Run     Esc  Release mouse     Space  Sort pixels"
 
 
 func _instance(parent: Node3D, mesh: Mesh, mat: Material) -> MeshInstance3D:
