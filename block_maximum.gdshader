@@ -17,13 +17,13 @@ vec2 pack_score(float value) {
 void fragment() {
 	ivec2 size = textureSize(scene_frame, 0);
 	ivec2 at = ivec2(UV * vec2(ivec2(size.x, (size.y + 31) / 32)));
-	int start = size.y - 1 - at.y * 32;
+	int start = at.y * 32;
 	float maximum = 0.0;
 	for (int i = 0; i < 32; i++) {
-		if (start - i < 0) {
+		if (start + i >= size.y) {
 			break;
 		}
-		maximum = max(maximum, brightness(texelFetch(scene_frame, ivec2(at.x, start - i), 0).rgb));
+		maximum = max(maximum, brightness(texelFetch(scene_frame, ivec2(at.x, start + i), 0).rgb));
 	}
 	COLOR = vec4(pack_score(maximum), 0.0, 1.0);
 }
