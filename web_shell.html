@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pine Junction</title>
+<link rel="icon" href="data:,">
+<style>
+*{box-sizing:border-box}body{margin:0;background:#161e19;color:#f4eedb;font:16px system-ui}canvas{display:block;width:100vw;height:100dvh;outline:0}section{position:fixed;inset:0;display:grid;place-content:center;padding:32px;background:radial-gradient(ellipse at 65% 10%,#354838,#141c17 75%)}section[hidden]{display:none}main{width:min(430px,100%);border-top:2px solid #eab874;padding-top:24px}h1{font:clamp(42px,9vw,72px)/.95 Georgia,serif;margin:0}p{color:#d8dfd1;line-height:1.55}button{background:#eab874;color:#201c16;border:0;padding:12px 20px;font:700 15px system-ui;cursor:pointer}button:disabled{opacity:.65;cursor:wait}#status{font-size:14px}
+</style>
+$GODOT_HEAD_INCLUDE
+</head>
+<body>
+<canvas id="canvas" tabindex="0">Your browser needs WebGL 2 to play Pine Junction.</canvas>
+<section id="launch"><main><h1>Pine Junction</h1><p>Explore the roadside garage, then take the wagon for a drive through the pines.</p><button id="play">Play</button><p id="status" role="status">Keyboard and mouse</p></main></section>
+<script src="$GODOT_URL"></script>
+<script>
+const game = new Engine($GODOT_CONFIG);
+const play = document.querySelector('#play');
+const status = document.querySelector('#status');
+play.addEventListener('click', async () => {
+  play.disabled = true;
+  status.textContent = 'Loading the forest…';
+  try {
+    await game.startGame({
+      canvas: document.querySelector('#canvas'),
+      onProgress(current, total) {
+        if (total > 0) status.textContent = 'Loading ' + Math.round(current / total * 100) + '%';
+      }
+    });
+    document.querySelector('#launch').hidden = true;
+    document.querySelector('#canvas').focus();
+  } catch (error) {
+    status.textContent = String(error);
+    play.disabled = false;
+  }
+});
+</script>
+</body>
+</html>

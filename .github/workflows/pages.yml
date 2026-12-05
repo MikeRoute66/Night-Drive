@@ -1,0 +1,44 @@
+name: Deploy Pine Junction
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: github-pages
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/configure-pages@v5
+      - name: Install Godot and Web template
+        run: |
+          base=https://github.com/godotengine/godot-builds/releases/download/4.5.1-stable
+          curl -fsSL --retry 3 "$base/Godot_v4.5.1-stable_linux.x86_64.zip" -o /tmp/godot.zip
+          unzip -q /tmp/godot.zip -d /tmp/godot
+          curl -fsSL --retry 3 "$base/Godot_v4.5.1-stable_export_templates.tpz" -o /tmp/templates.tpz
+          mkdir -p ~/.local/share/godot/export_templates/4.5.1.stable
+          unzip -p /tmp/templates.tpz templates/web_nothreads_release.zip > ~/.local/share/godot/export_templates/4.5.1.stable/web_nothreads_release.zip
+      - name: Export game
+        run: |
+          mkdir -p docs
+          touch docs/.gdignore
+          /tmp/godot/Godot_v4.5.1-stable_linux.x86_64 --headless --editor --import
+          /tmp/godot/Godot_v4.5.1-stable_linux.x86_64 --headless --export-release Web docs/index.html
+          touch docs/.nojekyll
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: docs
+      - uses: actions/deploy-pages@v4
+        id: deployment
