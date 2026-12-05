@@ -13,6 +13,9 @@ var player: CharacterBody3D
 var car: CharacterBody3D
 var camera: Camera3D
 var steering_wheel: Node3D
+var headlamps: Array[SpotLight3D] = []
+var headlight_lenses: StandardMaterial3D
+var headlights_on := true
 var driving := false
 var yaw := PI
 var pitch := -0.07
@@ -80,31 +83,32 @@ func _surface(key: String, low: String, high: String, frequency: float, scale_uv
 
 func _make_lighting() -> void:
 	var sky_material := ProceduralSkyMaterial.new()
-	sky_material.sky_top_color = Color("#65869b")
-	sky_material.sky_horizon_color = Color("#d5d7c6")
-	sky_material.ground_horizon_color = Color("#c6c8b6")
-	sky_material.ground_bottom_color = Color("#626855")
+	sky_material.sky_top_color = Color("#07101e")
+	sky_material.sky_horizon_color = Color("#18293b")
+	sky_material.ground_horizon_color = Color("#172838")
+	sky_material.ground_bottom_color = Color("#0b1420")
 	var sky := Sky.new()
 	sky.sky_material = sky_material
 	var environment := Environment.new()
 	environment.background_mode = Environment.BG_SKY
 	environment.sky = sky
 	environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	environment.ambient_light_color = Color("#dbe5db")
-	environment.ambient_light_energy = 0.53
+	environment.ambient_light_color = Color("#adc1e0")
+	environment.ambient_light_energy = 0.23
 	environment.fog_enabled = true
-	environment.fog_light_color = Color("#bbc6b9")
-	environment.fog_density = 0.0055
+	environment.fog_light_color = Color("#172635")
+	environment.fog_density = 0.008
 	var world := WorldEnvironment.new()
 	world.environment = environment
 	add_child(world)
-	var sun := DirectionalLight3D.new()
-	sun.rotation_degrees = Vector3(-41, -32, 0)
-	sun.light_color = Color("#ffedca")
-	sun.light_energy = 0.85
-	sun.shadow_enabled = true
-	sun.directional_shadow_max_distance = 72
-	add_child(sun)
+	sky_material.sun_angle_max = 0.0
+	var moon := DirectionalLight3D.new()
+	moon.rotation_degrees = Vector3(-41, -32, 0)
+	moon.light_color = Color("#b9d0ff")
+	moon.light_energy = 0.22
+	moon.shadow_enabled = true
+	moon.directional_shadow_max_distance = 72
+	add_child(moon)
 
 
 func _make_road() -> void:
@@ -181,6 +185,13 @@ func _make_shop() -> void:
 	for x in [1.25, 5.82]:
 		_box(shop, Vector3(x, 1.43, -4.18), Vector3(0.17, 2.86, 0.21), "steel")
 	_box(shop, Vector3(3.53, 2.8, -4.2), Vector3(4.75, 0.2, 0.22), "steel")
+	_box(shop, Vector3(-1.4, 3.05, -4.23), Vector3(0.31, 0.13, 0.20), "light")
+	var porch_lamp := OmniLight3D.new()
+	shop.add_child(porch_lamp)
+	porch_lamp.position = Vector3(-1.4, 2.95, -4.52)
+	porch_lamp.light_color = Color("#ffd6a1")
+	porch_lamp.light_energy = 1.15
+	porch_lamp.omni_range = 9.0
 	for y in [2.93, 3.03, 3.13]:
 		_box(shop, Vector3(3.54, y, -4.21), Vector3(4.55, 0.035, 0.22), "trim")
 	_box(shop, Vector3(-4.65, 1.64, -4.19), Vector3(2.45, 1.15, 0.18), "trim")
@@ -343,10 +354,26 @@ func _make_car() -> void:
 	_box(car, Vector3(0, 0.49, -2.16), Vector3(0.90, 0.14, 0.07), "trim")
 	_box(car, Vector3(0, 0.42, 2.06), Vector3(1.46, 0.13, 0.19), "trim")
 	_box(car, Vector3(0, 0.88, 1.94), Vector3(1.49, 0.075, 0.19), "body")
+	headlight_lenses = materials["light"].duplicate()
+	headlight_lenses.emission = Color("#fff0d6")
+	headlight_lenses.emission_energy_multiplier = 1.4
 	for side in [-1.0, 1.0]:
 		var headlight := _box(car, Vector3(side * 0.64, 0.624, -2.04), Vector3(0.34, 0.046, 0.27), "light")
 		headlight.rotation.y = side * 0.28
 		headlight.rotation.x = 0.17
+		headlight.material_override = headlight_lenses
+		var beam := SpotLight3D.new()
+		car.add_child(beam)
+		beam.position = Vector3(side * 0.64, 0.63, -2.23)
+		beam.rotation_degrees = Vector3(-5, -side * 2.0, 0)
+		beam.light_color = Color("#fff1d5")
+		beam.light_energy = 4.0
+		beam.spot_range = 47.0
+		beam.spot_angle = 27.0
+		beam.spot_angle_attenuation = 1.1
+		beam.spot_attenuation = 0.65
+		beam.shadow_enabled = true
+		headlamps.append(beam)
 		var tail := _box(car, Vector3(side * 0.61, 0.69, 2.075), Vector3(0.29, 0.085, 0.063), "red")
 		tail.rotation.y = side * 0.31
 		_box(car, Vector3(side * 0.93, 0.42, -0.01), Vector3(0.06, 0.11, 1.51), "trim")
@@ -365,6 +392,8 @@ func _make_car() -> void:
 				var angle := spoke * TAU / 5.0
 				var bar := _box(wheel, Vector3(side * 0.174, cos(angle) * 0.10, sin(angle) * 0.10), Vector3(0.024, 0.21, 0.041), "steel")
 				bar.rotation.x = angle
+
+	_set_headlights(headlights_on)
 
 	var windshield := PackedVector3Array([
 		Vector3(-0.78, 0.83, -0.68), Vector3(0.78, 0.83, -0.68),
@@ -417,6 +446,13 @@ func _make_car() -> void:
 	_box(steering_wheel, Vector3.ZERO, Vector3(0.29, 0.042, 0.042), "trim")
 	_box(steering_wheel, Vector3(0, -0.074, 0), Vector3(0.042, 0.16, 0.042), "trim")
 	_box(steering_wheel, Vector3.ZERO, Vector3(0.10, 0.075, 0.055), "steel")
+
+
+func _set_headlights(enabled: bool) -> void:
+	headlights_on = enabled
+	headlight_lenses.emission_enabled = enabled
+	for beam in headlamps:
+		beam.visible = enabled
 
 
 func _shell(key: String, sections: Array, bevel: float) -> void:
@@ -496,6 +532,9 @@ func _unhandled_input(event: InputEvent) -> void:
 				Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 			KEY_E:
 				_toggle_car()
+			KEY_H:
+				if driving:
+					_set_headlights(not headlights_on)
 			KEY_R:
 				if driving:
 					car.position = PARK
