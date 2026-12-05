@@ -12,6 +12,7 @@ var road: PackedVector3Array
 var player: CharacterBody3D
 var car: CharacterBody3D
 var camera: Camera3D
+var steering_wheel: Node3D
 var hud: Label
 var hint: Label
 var driving := false
@@ -48,7 +49,7 @@ func _make_materials() -> void:
 		["needle_dark", "#2c4034"], ["needle_mid", "#425744"], ["needle_light", "#53654a"],
 		["undergrowth", "#5a6743"], ["paint", "#c89954"], ["white", "#d3caba"],
 		["trim", "#373d37"], ["bay", "#302d27"], ["tire", "#242624"],
-		["glass", "#4b6969"], ["body", "#aa5034"], ["steel", "#a5a299"],
+		["glass", "#4b6969"], ["body", "#b14332"], ["steel", "#a5a299"],
 		["red", "#ae342a"], ["light", "#fff1ca"], ["tool", "#8d332a"]
 	]:
 		var mat := StandardMaterial3D.new()
@@ -322,47 +323,149 @@ func _in_lot(point: Vector3, margin: float) -> bool:
 
 func _make_car() -> void:
 	car = CharacterBody3D.new()
-	car.name = "Wagon"
+	car.name = "SportCoupe"
 	add_child(car)
 	car.position = PARK
 	car.rotation.y = CAR_YAW
 	car.floor_snap_length = 0.24
 	var shape := BoxShape3D.new()
-	shape.size = Vector3(1.92, 1.35, 4.28)
+	shape.size = Vector3(1.96, 1.35, 4.36)
 	var collider := CollisionShape3D.new()
 	collider.shape = shape
 	car.add_child(collider)
 	collider.position.y = 0.675
-	_box(car, Vector3(0, 0.64, 0), Vector3(1.84, 0.55, 4.06), "body")
-	_box(car, Vector3(0, 0.37, 0), Vector3(1.7, 0.17, 3.95), "trim")
-	_box(car, Vector3(0, 0.93, -1.3), Vector3(1.76, 0.10, 1.24), "body")
-	_box(car, Vector3(0, 1.17, 0.55), Vector3(1.61, 0.58, 2.40), "glass")
-	var windshield := _box(car, Vector3(0, 1.15, -0.68), Vector3(1.59, 0.62, 0.09), "glass")
-	windshield.rotation.x = -0.45
-	_box(car, Vector3(0, 1.49, 0.57), Vector3(1.70, 0.13, 2.43), "body")
-	for side in [-1, 1]:
-		for z in [-0.54, 0.43, 1.65]:
-			_box(car, Vector3(side * 0.81, 1.18, z), Vector3(0.065, 0.6, 0.10), "body")
-		_box(car, Vector3(side * 0.93, 0.77, 0.24), Vector3(0.047, 0.044, 0.17), "steel")
-		_box(car, Vector3(side * 0.97, 1.02, -0.66), Vector3(0.21, 0.135, 0.19), "trim")
-		_box(car, Vector3(side * 0.64, 0.74, -2.046), Vector3(0.39, 0.19, 0.10), "light")
-		_box(car, Vector3(side * 0.70, 0.74, 2.045), Vector3(0.29, 0.19, 0.10), "red")
-		for z in [-1.31, 1.36]:
+
+	# Cross sections run from the low nose to the short, raised tail.
+	_shell("body", [
+		[-2.19, 0.69, 0.39, 0.57], [-1.98, 0.89, 0.32, 0.67],
+		[-1.36, 0.99, 0.30, 0.75], [-0.49, 0.91, 0.30, 0.83],
+		[0.64, 0.91, 0.30, 0.85], [1.34, 1.00, 0.30, 0.84],
+		[1.94, 0.92, 0.33, 0.80], [2.13, 0.78, 0.39, 0.74]
+	], 0.11)
+	_box(car, Vector3(0, 0.37, -2.05), Vector3(1.52, 0.09, 0.27), "trim")
+	_box(car, Vector3(0, 0.49, -2.16), Vector3(0.90, 0.14, 0.07), "trim")
+	_box(car, Vector3(0, 0.42, 2.06), Vector3(1.46, 0.13, 0.19), "trim")
+	_box(car, Vector3(0, 0.88, 1.94), Vector3(1.49, 0.075, 0.19), "body")
+	for side in [-1.0, 1.0]:
+		var headlight := _box(car, Vector3(side * 0.64, 0.624, -2.04), Vector3(0.34, 0.046, 0.27), "light")
+		headlight.rotation.y = side * 0.28
+		headlight.rotation.x = 0.17
+		var tail := _box(car, Vector3(side * 0.61, 0.69, 2.075), Vector3(0.29, 0.085, 0.063), "red")
+		tail.rotation.y = side * 0.31
+		_box(car, Vector3(side * 0.93, 0.42, -0.01), Vector3(0.06, 0.11, 1.51), "trim")
+		_box(car, Vector3(side * 0.90, 0.77, 0.50), Vector3(0.043, 0.033, 0.14), "trim")
+		_box(car, Vector3(side * 0.94, 0.91, -0.52), Vector3(0.23, 0.12, 0.18), "body")
+		for z in [-1.35, 1.34]:
 			var wheel := Node3D.new()
 			car.add_child(wheel)
-			wheel.position = Vector3(side * 0.86, 0.36, z)
+			wheel.position = Vector3(side * 0.88, 0.36, z)
 			wheels.append(wheel)
-			var rubber := _cylinder(wheel, Vector3.ZERO, 0.36, 0.25, "tire")
+			var rubber := _cylinder(wheel, Vector3.ZERO, 0.36, 0.31, "tire")
 			rubber.rotation.z = PI / 2
-			var hub := _cylinder(wheel, Vector3(side * 0.132, 0, 0), 0.21, 0.022, "steel")
-			hub.rotation.z = PI / 2
-			for lug in range(4):
-				var angle := lug * TAU / 4.0
-				_box(wheel, Vector3(side * 0.148, cos(angle) * 0.11, sin(angle) * 0.11), Vector3(0.025, 0.034, 0.034), "trim")
-	_box(car, Vector3(0, 0.56, -2.04), Vector3(1.91, 0.13, 0.20), "steel")
-	_box(car, Vector3(0, 0.56, 2.04), Vector3(1.91, 0.13, 0.20), "steel")
-	for y in [0.69, 0.75, 0.81]:
-		_box(car, Vector3(0, y, -2.038), Vector3(0.78, 0.028, 0.085), "trim")
+			var rim := _cylinder(wheel, Vector3(side * 0.157, 0, 0), 0.246, 0.021, "trim")
+			rim.rotation.z = PI / 2
+			for spoke in range(5):
+				var angle := spoke * TAU / 5.0
+				var bar := _box(wheel, Vector3(side * 0.174, cos(angle) * 0.10, sin(angle) * 0.10), Vector3(0.024, 0.21, 0.041), "steel")
+				bar.rotation.x = angle
+
+	var windshield := PackedVector3Array([
+		Vector3(-0.78, 0.83, -0.68), Vector3(0.78, 0.83, -0.68),
+		Vector3(0.59, 1.36, 0.10), Vector3(-0.59, 1.36, 0.10)
+	])
+	var rear_glass := PackedVector3Array([
+		Vector3(0.80, 0.84, 1.56), Vector3(-0.80, 0.84, 1.56),
+		Vector3(-0.57, 1.33, 0.77), Vector3(0.57, 1.33, 0.77)
+	])
+	var glazing := StandardMaterial3D.new()
+	glazing.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	glazing.cull_mode = BaseMaterial3D.CULL_DISABLED
+	glazing.albedo_color = Color(0.29, 0.45, 0.47, 0.20)
+	glazing.roughness = 0.3
+	_panel(windshield, glazing)
+	_panel(rear_glass, glazing)
+	for glass in [windshield, rear_glass]:
+		for corner in range(4):
+			_bar(glass[corner], glass[(corner + 1) % 4], 0.052, "trim")
+	for side in [-1.0, 1.0]:
+		_panel(PackedVector3Array([
+			Vector3(side * 0.78, 0.83, -0.68), Vector3(side * 0.80, 0.84, 1.56),
+			Vector3(side * 0.57, 1.33, 0.77), Vector3(side * 0.59, 1.36, 0.10)
+		]), glazing)
+		_bar(Vector3(side * 0.75, 0.84, 0.75), Vector3(side * 0.57, 1.33, 0.77), 0.046, "trim")
+	_shell("body", [[0.06, 0.62, 1.32, 1.37], [0.78, 0.60, 1.29, 1.35]], 0.025)
+	var liner := _box(car, Vector3(0, 1.299, 0.42), Vector3(1.15, 0.043, 0.72), "trim")
+	liner.rotation.x = 0.04
+	for x in [-0.36, 0.36]:
+		var seat := _box(car, Vector3(x, 1.0, 0.87), Vector3(0.47, 0.45, 0.16), "tire")
+		seat.rotation.x = -0.14
+	_box(car, Vector3(0, 0.845, -0.57), Vector3(1.52, 0.15, 0.33), "trim")
+	_box(car, Vector3(0, 0.844, -0.33), Vector3(1.53, 0.11, 0.22), "tire")
+	_box(car, Vector3(0, 0.843, 0.17), Vector3(1.49, 0.033, 0.86), "trim")
+	_box(car, Vector3(-0.34, 0.935, -0.52), Vector3(0.43, 0.12, 0.18), "tire")
+	for x in [-0.43, -0.25]:
+		var dial := _cylinder(car, Vector3(x, 0.945, -0.418), 0.054, 0.025, "steel")
+		dial.rotation.x = PI / 2.0
+		_box(car, Vector3(x, 0.952, -0.402), Vector3(0.010, 0.043, 0.009), "red")
+
+	steering_wheel = Node3D.new()
+	car.add_child(steering_wheel)
+	steering_wheel.position = Vector3(-0.34, 0.928, -0.22)
+	var rim := TorusMesh.new()
+	rim.inner_radius = 0.145
+	rim.outer_radius = 0.184
+	rim.rings = 20
+	rim.ring_segments = 10
+	_instance(steering_wheel, rim, materials["tire"]).rotation.x = PI / 2.0
+	_box(steering_wheel, Vector3.ZERO, Vector3(0.29, 0.042, 0.042), "trim")
+	_box(steering_wheel, Vector3(0, -0.074, 0), Vector3(0.042, 0.16, 0.042), "trim")
+	_box(steering_wheel, Vector3.ZERO, Vector3(0.10, 0.075, 0.055), "steel")
+
+
+func _shell(key: String, sections: Array, bevel: float) -> void:
+	var rings: Array[PackedVector3Array] = []
+	for section in sections:
+		var z: float = section[0]
+		var width: float = section[1]
+		var low: float = section[2]
+		var high: float = section[3]
+		rings.append(PackedVector3Array([
+			Vector3(-width + bevel, low, z), Vector3(-width, low + bevel * 0.5, z),
+			Vector3(-width, high - bevel * 0.5, z), Vector3(-width + bevel, high, z),
+			Vector3(width - bevel, high, z), Vector3(width, high - bevel * 0.5, z),
+			Vector3(width, low + bevel * 0.5, z), Vector3(width - bevel, low, z)
+		]))
+	var surface := SurfaceTool.new()
+	surface.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for i in range(rings.size() - 1):
+		for corner in range(8):
+			var next := (corner + 1) % 8
+			_quad(surface, rings[i][corner], rings[i][next], rings[i + 1][next], rings[i + 1][corner])
+	for i in range(1, 7):
+		for vertex: Vector3 in [rings[0][0], rings[0][i + 1], rings[0][i], rings[-1][0], rings[-1][i], rings[-1][i + 1]]:
+			surface.set_smooth_group(-1)
+			surface.add_vertex(vertex)
+	surface.generate_normals()
+	_instance(car, surface.commit(), materials[key])
+
+
+func _panel(points: PackedVector3Array, mat: Material) -> void:
+	var surface := SurfaceTool.new()
+	surface.begin(Mesh.PRIMITIVE_TRIANGLES)
+	_quad(surface, points[0], points[1], points[2], points[3])
+	surface.generate_normals()
+	_instance(car, surface.commit(), mat)
+
+
+func _quad(surface: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, d: Vector3) -> void:
+	for vertex: Vector3 in [a, b, c, a, c, d]:
+		surface.set_smooth_group(-1)
+		surface.add_vertex(vertex)
+
+
+func _bar(from: Vector3, to: Vector3, width: float, key: String) -> void:
+	var bar := _box(car, (from + to) / 2.0, Vector3(width, width, from.distance_to(to)), key)
+	bar.look_at(car.to_global(to), Vector3.UP)
 
 
 func _make_player() -> void:
@@ -498,7 +601,7 @@ func _drive(delta: float, throttle: float, steering: float) -> void:
 	var max_speed := 23.0 if on_road else 12.0
 	var target := throttle * (max_speed if throttle > 0 else 7.0)
 	var acceleration := 12.0 if throttle != 0.0 else 5.0
-	if Input.is_physical_key_pressed(KEY_SPACE):
+	if Input.is_physical_key_pressed(KEY_B):
 		target = 0.0
 		acceleration = 28.0
 	speed = move_toward(speed, target, acceleration * delta)
@@ -510,20 +613,15 @@ func _drive(delta: float, throttle: float, steering: float) -> void:
 		if absf(car.get_slide_collision(i).get_normal().dot(forward)) > 0.35:
 			speed = move_toward(speed, 0.0, 35.0 * delta)
 			break
+	steering_wheel.rotation.z = lerpf(steering_wheel.rotation.z, -steering * 0.92, minf(delta * 10.0, 1.0))
 	for wheel in wheels:
 		wheel.rotate_x(-speed * delta / 0.36)
 
 
 func _update_camera(delta: float) -> void:
 	if driving:
-		var focus := car.position + Vector3.UP * 1.2
-		var destination := focus + car.basis.z * 6.2 + Vector3.UP * 2.7
-		var query := PhysicsRayQueryParameters3D.create(focus, destination, 1, [car.get_rid(), player.get_rid()])
-		var hit := get_world_3d().direct_space_state.intersect_ray(query)
-		if not hit.is_empty():
-			destination = hit.position.lerp(focus, 0.13)
-		camera.position = destination
-		camera.look_at(focus)
+		camera.position = car.to_global(Vector3(-0.34, 1.19, 0.60))
+		camera.rotation = Vector3(-0.11, car.rotation.y, 0.0)
 	else:
 		camera.position = player.position + Vector3.UP * 1.64
 		camera.rotation = Vector3(pitch, yaw, 0.0)
@@ -534,15 +632,15 @@ func _update_camera(delta: float) -> void:
 func _update_hud() -> void:
 	if driving:
 		hint.text = "%02d km/h    /    %s" % [roundi(absf(speed) * 3.6), "PAVED ROAD" if _distance_from_road(car.position) < ROAD_HALF_WIDTH else "OFF ROAD"]
-		hud.text = "WASD / Arrows  Drive     Space  Brake     E  Exit at low speed     R  Reset car"
+		hud.text = "WASD / Arrows  Drive     B  Brake     E  Exit at low speed     R  Reset     Space  Sort pixels"
 	else:
 		if Input.mouse_mode != Input.MOUSE_MODE_CAPTURED:
 			hint.text = "Click the scene to look around"
 		elif player.position.distance_to(car.position) <= 3.2:
-			hint.text = "E  Get in the wagon"
+			hint.text = "E  Get in the coupe"
 		else:
 			hint.text = "On foot"
-		hud.text = "WASD / Arrows  Walk     Mouse  Look     Shift  Run     Esc  Release mouse"
+		hud.text = "WASD / Arrows  Walk     Mouse  Look     Shift  Run     Esc  Release mouse     Space  Sort pixels"
 
 
 func _instance(parent: Node3D, mesh: Mesh, mat: Material) -> MeshInstance3D:

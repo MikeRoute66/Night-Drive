@@ -1,20 +1,23 @@
-﻿# Pine Junction
+# Pine Junction
 
-A small Godot 4.5.1 driving sandbox. Explore the mechanic shop on foot, then take the wagon around a paved loop through the pines. Asphalt, concrete, siding, bark, and ground use tiled procedural textures.
+A small Godot 4.5.1 driving sandbox. Explore the mechanic shop on foot, then take the coupe around a paved loop through the pines. Asphalt, concrete, siding, bark, and ground use tiled procedural textures.
 
 ## Play
 
 Open `project.godot` in Godot 4.5.1 and press F6 with `main.tscn` open, or press F5 from anywhere in the editor. The web build uses a desktop browser with WebGL 2, a keyboard, and a mouse. Click the scene to capture the mouse.
 
-| Control | On foot | In the wagon |
+| Control | On foot | In the coupe |
 | --- | --- | --- |
 | WASD or arrow keys | Walk | Accelerate, reverse, and steer |
 | Mouse | Look | |
 | Shift | Run | |
-| E | Enter near the wagon | Exit at low speed |
-| Space | | Brake |
-| R | | Reset the wagon to the shop |
+| E | Enter near the coupe | Exit at low speed |
+| B | | Brake |
+| Space | Toggle Stalin-sort pixels | Toggle Stalin-sort pixels |
+| R | | Reset the coupe to the shop |
 | Esc | Release the mouse | Release the mouse |
+
+Driving uses a cockpit camera. The pixel effect scans each row from left to right by brightness and turns any pixel dimmer than an earlier pixel black.
 
 ## GitHub Pages
 
