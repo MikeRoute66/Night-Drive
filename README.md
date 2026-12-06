@@ -20,7 +20,7 @@ Open `project.godot` in Godot 4.5.1 and press F6 with `main.tscn` open, or press
 
 Driving uses a cockpit camera. The road extends in both directions with stretches of straight pavement between bends. Forest chunks load around you and are discarded out of range. Returning to a discarded chunk generates fresh tree placements. The pixel effect scans each full row from left to right and turns pixels black when they are dimmer than an earlier foreground pixel in the row. Sky pixels stay visible and never affect the sort.
 
-Open the shop's person door to meet the manager. You can look around during the conversation. Walking resumes once he is completely out of view. Use the button just inside the shop to raise or lower the garage door. Sedans and pickups pass through in both directions, and customers occasionally pull up to the fuel pump. Press E while looking at the pump to fill a waiting car, then stay close until the tank is full.
+Open the shop's person door to meet the manager. Click to advance each conversation page and click again at the end to resume walking. Use the button just inside the shop to raise or lower the garage door. Sedans and pickups pass through in both directions, and customers occasionally pull up to the fuel pump. Talk to a customer to hear their order. Press E at the pump to pick up the nozzle, then press E while looking at the car's fuel port to insert it. The meter stops at the amount requested. Remove the nozzle and return it to the pump so the customer can leave.
 
 ## GitHub Pages
 

@@ -4,6 +4,7 @@ const CHUNK_SIZE := 56.0
 const CHUNK_RADIUS := 2
 const BEND_INTERVAL := 144.0
 const ROAD_CENTER := 20.0
+const PLAYER_HEIGHT := 1.75
 const ROAD_HALF_WIDTH := 3.8
 const PARK := Vector3(6, 0, 25.6)
 const CAR_YAW := -PI / 2.0
@@ -586,7 +587,7 @@ func _make_player() -> void:
 	player.position = Vector3(3.8, 0.07, 18.5)
 	var capsule := CapsuleShape3D.new()
 	capsule.radius = 0.34
-	capsule.height = 1.75
+	capsule.height = PLAYER_HEIGHT
 	var collider := CollisionShape3D.new()
 	collider.shape = capsule
 	player.add_child(collider)
@@ -596,6 +597,13 @@ func _make_player() -> void:
 	camera.far = 110
 	add_child(camera)
 	camera.make_current()
+
+
+func _input(event: InputEvent) -> void:
+	if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
+		if station.in_conversation():
+			station.advance_conversation()
+			get_viewport().set_input_as_handled()
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -638,7 +646,7 @@ func _toggle_car() -> void:
 	var probe := PhysicsShapeQueryParameters3D.new()
 	var capsule := CapsuleShape3D.new()
 	capsule.radius = 0.36
-	capsule.height = 1.75
+	capsule.height = PLAYER_HEIGHT
 	probe.shape = capsule
 	probe.exclude = [player.get_rid()]
 	for side in [-1, 1]:
