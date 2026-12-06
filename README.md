@@ -11,7 +11,7 @@ Open `project.godot` in Godot 4.5.1 and press F6 with `main.tscn` open, or press
 | WASD or arrow keys | Walk | Accelerate, reverse, and steer |
 | Mouse | Look | |
 | Shift | Run | |
-| E | Enter near the coupe | Exit at low speed |
+| E | Interact with doors or the pump, or enter the coupe | Exit at low speed |
 | B | | Brake |
 | H | | Toggle headlights |
 | Space | Toggle Stalin-sort pixels | Toggle Stalin-sort pixels |
@@ -19,6 +19,8 @@ Open `project.godot` in Godot 4.5.1 and press F6 with `main.tscn` open, or press
 | Esc | Release the mouse | Release the mouse |
 
 Driving uses a cockpit camera. The road extends in both directions with stretches of straight pavement between bends. Forest chunks load around you and are discarded out of range. Returning to a discarded chunk generates fresh tree placements. The pixel effect scans each full row from left to right and turns pixels black when they are dimmer than an earlier foreground pixel in the row. Sky pixels stay visible and never affect the sort.
+
+Open the shop's person door to meet the manager. Use the button just inside the shop to raise or lower the garage door. Sedans and pickups pass through in both directions, and customers occasionally pull up to the fuel pump. Press E while looking at the pump to fill a waiting car, then stay close until the tank is full.
 
 ## GitHub Pages
 

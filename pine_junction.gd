@@ -20,6 +20,7 @@ var needle_mesh: ArrayMesh
 var rock_mesh: SphereMesh
 var player: CharacterBody3D
 var car: CharacterBody3D
+var station := preload("res://service_station.gd").new()
 @export var sky_camera: Camera3D
 
 var camera: Camera3D
@@ -60,7 +61,8 @@ func _make_materials() -> void:
 		["undergrowth", "#5a6743"], ["paint", "#c89954"], ["white", "#d3caba"],
 		["trim", "#373d37"], ["bay", "#302d27"], ["tire", "#242624"],
 		["glass", "#4b6969"], ["body", "#b14332"], ["steel", "#a5a299"],
-		["red", "#ae342a"], ["light", "#fff1ca"], ["tool", "#8d332a"]
+		["red", "#ae342a"], ["light", "#fff1ca"], ["tool", "#8d332a"],
+		["pickup", "#8e663e"], ["sedan", "#4e777e"], ["skin", "#c48d66"], ["uniform", "#637963"]
 	]:
 		var mat := StandardMaterial3D.new()
 		mat.albedo_color = Color(entry[1])
@@ -237,7 +239,9 @@ func _make_shop() -> void:
 	_box(shop, Vector3(0, 1.65, 4), Vector3(13, 3.3, 0.23), "siding", true)
 	for x in [-6.4, 6.4]:
 		_box(shop, Vector3(x, 1.65, 0), Vector3(0.23, 3.3, 8), "siding", true)
-	_box(shop, Vector3(-2.6, 1.65, -4), Vector3(7.8, 3.3, 0.28), "siding", true)
+	_box(shop, Vector3(-3.82, 1.65, -4), Vector3(5.36, 3.3, 0.28), "siding", true)
+	_box(shop, Vector3(0.61, 1.65, -4), Vector3(1.40, 3.3, 0.28), "siding", true)
+	_box(shop, Vector3(-0.61, 2.68, -4), Vector3(1.06, 1.24, 0.28), "siding", true)
 	_box(shop, Vector3(6.15, 1.65, -4), Vector3(0.7, 3.3, 0.28), "siding", true)
 	_box(shop, Vector3(3.45, 3.08, -4), Vector3(4.7, 0.46, 0.28), "siding", true)
 	_box(shop, Vector3(0, 3.41, 0), Vector3(13.8, 0.30, 8.9), "roof", true)
@@ -249,7 +253,8 @@ func _make_shop() -> void:
 			seam.rotation.x = panel.rotation.x
 	_box(shop, Vector3(0, 3.57, -4.05), Vector3(13.2, 0.20, 0.28), "trim")
 	for y in range(1, 12):
-		_box(shop, Vector3(-2.6, y * 0.27, -4.151), Vector3(7.8, 0.019, 0.035), "bay")
+		_box(shop, Vector3(-3.82, y * 0.27, -4.151), Vector3(5.36, 0.019, 0.035), "bay")
+		_box(shop, Vector3(0.61, y * 0.27, -4.151), Vector3(1.40, 0.019, 0.035), "bay")
 	for x in [1.25, 5.82]:
 		_box(shop, Vector3(x, 1.43, -4.18), Vector3(0.17, 2.86, 0.21), "steel")
 	_box(shop, Vector3(3.53, 2.8, -4.2), Vector3(4.75, 0.2, 0.22), "steel")
@@ -265,8 +270,6 @@ func _make_shop() -> void:
 	_box(shop, Vector3(-4.65, 1.64, -4.19), Vector3(2.45, 1.15, 0.18), "trim")
 	_box(shop, Vector3(-4.65, 1.64, -4.3), Vector3(2.25, 0.96, 0.07), "glass")
 	_box(shop, Vector3(-4.65, 1.64, -4.36), Vector3(0.055, 1.0, 0.08), "trim")
-	_box(shop, Vector3(-0.6, 1.02, -4.17), Vector3(1.03, 2, 0.13), "trim")
-	_box(shop, Vector3(-0.25, 1.05, -4.27), Vector3(0.11, 0.06, 0.13), "steel")
 	_box(shop, Vector3(-2.78, 2.77, -4.23), Vector3(5.85, 0.6, 0.18), "trim")
 	_sign(shop, "PINE JUNCTION  /  AUTO REPAIR", Vector3(-2.78, 2.77, -4.34), PI, 0.008, 35)
 	_box(shop, Vector3(4.45, 0.49, 3.38), Vector3(2.55, 0.96, 0.64), "tool", true)
@@ -287,6 +290,8 @@ func _make_shop() -> void:
 	_box(self, Vector3(16, 1.15, 25.5), Vector3(0.16, 2.3, 0.16), "bark", true)
 	_box(self, Vector3(16, 2.11, 25.5), Vector3(2.7, 0.73, 0.17), "trim")
 	_sign(self, "AUTO REPAIR", Vector3(16, 2.12, 25.4), PI, 0.009, 34)
+	add_child(station)
+	station.setup(self, shop, get_node("../../.."))
 
 
 func _sign(parent: Node3D, words: String, at: Vector3, angle: float, pixel: float, font_size: int) -> void:
@@ -422,7 +427,7 @@ func _make_car() -> void:
 	collider.position.y = 0.675
 
 	# Cross sections run from the low nose to the short, raised tail.
-	_shell("body", [
+	_shell(car, "body", [
 		[-2.19, 0.69, 0.39, 0.57], [-1.98, 0.89, 0.32, 0.67],
 		[-1.36, 0.99, 0.30, 0.75], [-0.49, 0.91, 0.30, 0.83],
 		[0.64, 0.91, 0.30, 0.85], [1.34, 1.00, 0.30, 0.84],
@@ -497,7 +502,7 @@ func _make_car() -> void:
 			Vector3(side * 0.57, 1.33, 0.77), Vector3(side * 0.59, 1.36, 0.10)
 		]), glazing)
 		_bar(Vector3(side * 0.75, 0.84, 0.75), Vector3(side * 0.57, 1.33, 0.77), 0.046, "trim")
-	_shell("body", [[0.06, 0.62, 1.32, 1.37], [0.78, 0.60, 1.29, 1.35]], 0.025)
+	_shell(car, "body", [[0.06, 0.62, 1.32, 1.37], [0.78, 0.60, 1.29, 1.35]], 0.025)
 	var liner := _box(car, Vector3(0, 1.299, 0.42), Vector3(1.15, 0.043, 0.72), "trim")
 	liner.rotation.x = 0.04
 	for x in [-0.36, 0.36]:
@@ -533,7 +538,7 @@ func _set_headlights(enabled: bool) -> void:
 		beam.visible = enabled
 
 
-func _shell(key: String, sections: Array, bevel: float) -> void:
+func _shell(parent: Node3D, key: String, sections: Array, bevel: float) -> void:
 	var rings: Array[PackedVector3Array] = []
 	for section in sections:
 		var z: float = section[0]
@@ -557,7 +562,7 @@ func _shell(key: String, sections: Array, bevel: float) -> void:
 			surface.set_smooth_group(-1)
 			surface.add_vertex(vertex)
 	surface.generate_normals()
-	_instance(car, surface.commit(), materials[key])
+	_instance(parent, surface.commit(), materials[key])
 
 
 func _panel(points: PackedVector3Array, mat: Material) -> void:
@@ -609,7 +614,8 @@ func _unhandled_input(event: InputEvent) -> void:
 			KEY_ESCAPE:
 				Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 			KEY_E:
-				_toggle_car()
+				if driving or not station.interact(camera, player):
+					_toggle_car()
 			KEY_H:
 				if driving:
 					_set_headlights(not headlights_on)
@@ -675,6 +681,7 @@ func _physics_process(delta: float) -> void:
 		player.move_and_slide()
 	_stream_landscape(car.position if driving else player.position)
 	_update_camera(delta)
+	station.tick(delta, camera, player, driving)
 
 
 func _drive(delta: float, throttle: float, steering: float) -> void:
@@ -742,7 +749,7 @@ func _cylinder(parent: Node3D, at: Vector3, radius: float, height: float, key: S
 	return instance
 
 
-func _collision_box(parent: Node3D, at: Vector3, size: Vector3) -> void:
+func _collision_box(parent: Node3D, at: Vector3, size: Vector3) -> CollisionShape3D:
 	var body := StaticBody3D.new()
 	parent.add_child(body)
 	body.position = at
@@ -751,3 +758,4 @@ func _collision_box(parent: Node3D, at: Vector3, size: Vector3) -> void:
 	var collider := CollisionShape3D.new()
 	collider.shape = shape
 	body.add_child(collider)
+	return collider
