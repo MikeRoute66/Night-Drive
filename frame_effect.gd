@@ -17,6 +17,9 @@ func _ready() -> void:
 	overlay.material = material
 	scene_view.size_changed.connect(_resize_buffers)
 	_resize_buffers()
+	if OS.has_feature("web"):
+		await RenderingServer.frame_post_draw
+		JavaScriptBridge.eval("window.dispatchEvent(new Event('night-drive:first-frame'));")
 
 
 func _input(event: InputEvent) -> void:

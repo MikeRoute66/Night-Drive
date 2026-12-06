@@ -3,38 +3,108 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Pine Junction</title>
+<title>Night Drive</title>
 <link rel="icon" href="data:,">
 <style>
-*{box-sizing:border-box}body{margin:0;background:#161e19;color:#f4eedb;font:16px system-ui}canvas{display:block;width:100vw;height:100dvh;outline:0}section{position:fixed;inset:0;display:grid;place-content:center;padding:32px;background:radial-gradient(ellipse at 65% 10%,#354838,#141c17 75%)}section[hidden]{display:none}main{width:min(430px,100%);border-top:2px solid #eab874;padding-top:24px}p{color:#d8dfd1;line-height:1.55}button{background:#eab874;color:#201c16;border:0;padding:12px 20px;font:700 15px system-ui;cursor:pointer}button:disabled{opacity:.65;cursor:wait}#status{font-size:14px}
+  * { box-sizing: border-box; }
+  body { margin: 0; background: #090d15; color: #f6ecd6; }
+  canvas { display: block; width: 100vw; height: 100dvh; outline: none; }
+  #launch {
+    position: fixed;
+    inset: 0;
+    display: grid;
+    place-items: center;
+    padding: 24px;
+    background: radial-gradient(ellipse at 52% 36%, #202940, #090d15 70%);
+  }
+  #launch[hidden] { display: none; }
+  main { width: min(1000px, 100%); text-align: center; }
+  h1 {
+    margin: 0 0 clamp(32px, 7vh, 64px);
+    font: italic 900 clamp(42px, 11vw, 132px)/0.94 "Arial Black", system-ui, sans-serif;
+    letter-spacing: -0.075em;
+    text-transform: uppercase;
+    white-space: nowrap;
+  }
+  h1 span { color: #ffc27a; text-shadow: 0 0 32px #ed7c3438; }
+  .loading { width: min(320px, 80%); margin-inline: auto; }
+  progress {
+    display: block;
+    width: 100%;
+    height: 6px;
+    appearance: none;
+    border: 0;
+    border-radius: 2px;
+    overflow: hidden;
+    background: #343747;
+    color: #ffc27a;
+  }
+  progress::-webkit-progress-bar { background: #343747; }
+  progress::-webkit-progress-value { background: #ffc27a; }
+  progress::-moz-progress-bar { background: #ffc27a; }
+  output {
+    display: block;
+    margin-top: 12px;
+    color: #aaaec0;
+    font: 500 12px ui-monospace, monospace;
+    letter-spacing: 0.18em;
+  }
+  #status { color: #ffc27a; font: 14px/1.5 system-ui, sans-serif; }
+  #status:empty { display: none; }
 </style>
 $GODOT_HEAD_INCLUDE
 </head>
 <body>
-<canvas id="canvas" tabindex="0">Your browser needs WebGL 2 to play Pine Junction.</canvas>
-<section id="launch"><main><p>WASD or arrows to walk and drive. Click to look around, E to interact or enter and exit the coupe, B to brake, H for headlights, and Space to toggle the pixel effect. Open the shop's small door to start your shift.</p><button id="play">Play</button><p id="status" role="status">Keyboard and mouse</p></main></section>
-<script src="$GODOT_URL"></script>
+<canvas id="canvas" tabindex="0">Your browser needs WebGL 2 to play Night Drive.</canvas>
+<section id="launch" aria-labelledby="title">
+  <main>
+    <h1 id="title">Night <span>Drive</span></h1>
+    <div class="loading">
+      <progress id="progress" value="0" max="100" aria-label="Loading game"></progress>
+      <output id="percent" aria-hidden="true">0%</output>
+    </div>
+    <p id="status" role="alert"></p>
+  </main>
+</section>
+<script src="$GODOT_URL" defer></script>
 <script>
-const game = new Engine($GODOT_CONFIG);
-const play = document.querySelector('#play');
-const status = document.querySelector('#status');
-play.addEventListener('click', async () => {
-  play.disabled = true;
-  status.textContent = 'Loading the forest…';
-  try {
-    await game.startGame({
-      canvas: document.querySelector('#canvas'),
-      onProgress(current, total) {
-        if (total > 0) status.textContent = 'Loading ' + Math.round(current / total * 100) + '%';
-      }
-    });
-    document.querySelector('#launch').hidden = true;
-    document.querySelector('#canvas').focus();
-  } catch (error) {
-    status.textContent = String(error);
-    play.disabled = false;
+  const canvas = document.querySelector('#canvas');
+  const launch = document.querySelector('#launch');
+  const progress = document.querySelector('#progress');
+  const percent = document.querySelector('#percent');
+  const status = document.querySelector('#status');
+
+  function setProgress(value) {
+    progress.value = Math.max(progress.value, value);
+    percent.textContent = progress.value + '%';
   }
-});
+
+  const firstFrame = new Promise((resolve) => {
+    window.addEventListener('night-drive:first-frame', resolve, { once: true });
+  });
+
+  window.addEventListener('DOMContentLoaded', async () => {
+    try {
+      const game = new Engine($GODOT_CONFIG);
+      await Promise.all([
+        game.startGame({
+          canvas,
+          onProgress(current, total) {
+            if (total > 0) setProgress(Math.min(96, Math.round(current / total * 96)));
+          },
+        }),
+        firstFrame,
+      ]);
+      setProgress(100);
+      // Leave the completed bar visible across a browser paint before revealing the canvas.
+      requestAnimationFrame(() => requestAnimationFrame(() => {
+        launch.hidden = true;
+        canvas.focus({ preventScroll: true });
+      }));
+    } catch (error) {
+      status.textContent = String(error);
+    }
+  }, { once: true });
 </script>
 </body>
 </html>
