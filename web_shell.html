@@ -75,6 +75,7 @@ $GODOT_HEAD_INCLUDE
 
   const config = $GODOT_CONFIG;
   const lastBuildKey = 'night-drive:last-loaded-build';
+  let graphicsLost = false;
 
   function setProgress(value) {
     const next = Math.floor(Math.max(progress.value, value));
@@ -111,16 +112,17 @@ $GODOT_HEAD_INCLUDE
   }
 
   async function finishLoading(loading) {
-    const current = new DOMMatrixReadOnly(getComputedStyle(fill).transform).a;
+    const computed = getComputedStyle(fill).transform;
+    const current = computed.startsWith('matrix') ? Number(computed.split('(')[1].split(',')[0]) : 0;
     const from = Math.min(0.98, Math.max(0, current));
-    loading.cancel();
+    if (loading) loading.cancel();
+    const duration = 230 + (1 - from) * 330;
     const finish = fill.animate([
       { transform: 'scaleX(' + from + ')' },
       { transform: 'scaleX(1)' },
-    ], { duration: 230 + (1 - from) * 400, easing: 'cubic-bezier(.35, .12, .65, .5)', fill: 'forwards' });
-    await finish.finished;
-    setProgress(100);
-    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    ], { duration, easing: 'cubic-bezier(.35, .12, .65, .5)', fill: 'forwards' });
+    await Promise.race([finish.finished, new Promise((resolve) => setTimeout(resolve, duration + 50))]);
+    finish.cancel();
   }
 
   const firstFrame = new Promise((resolve) => {
@@ -130,36 +132,61 @@ $GODOT_HEAD_INCLUDE
   window.addEventListener('DOMContentLoaded', async () => {
     const started = performance.now();
     const estimate = estimateLoadTime();
-    const loading = animateBar(estimate);
+    let loading;
     let animation;
+    const slowMessage = setTimeout(() => {
+      if (!graphicsLost) status.textContent = 'Still starting the graphics engine...';
+    }, 45000);
 
     function advance(now) {
-      setProgress(estimatedProgress(now - started, estimate));
+      const value = estimatedProgress(now - started, estimate);
+      setProgress(value);
+      if (!loading) fill.style.transform = 'scaleX(' + value / 100 + ')';
       animation = requestAnimationFrame(advance);
+    }
+
+    try {
+      if (typeof fill.animate === 'function') loading = animateBar(estimate);
+    } catch {
+      // The canvas can start even when browser animations are unavailable.
     }
 
     try {
       const game = new Engine(config);
       animation = requestAnimationFrame(advance);
-      await Promise.all([
-        game.startGame({ canvas }),
-        firstFrame,
-      ]);
-      cancelAnimationFrame(animation);
-      await finishLoading(loading);
-      launch.hidden = true;
-      canvas.focus({ preventScroll: true });
-      try {
-        localStorage.setItem(lastBuildKey, config.executable);
-      } catch {
-        // The estimate is optional.
-      }
+      const startup = game.startGame({ canvas });
+      await Promise.race([firstFrame, startup.then(() => firstFrame)]);
     } catch (error) {
-      cancelAnimationFrame(animation);
-      loading.pause();
+      if (loading) loading.pause();
       status.textContent = String(error);
+      return;
+    } finally {
+      clearTimeout(slowMessage);
+      cancelAnimationFrame(animation);
+    }
+
+    // A decorative animation must never prevent the game from being revealed.
+    try {
+      if (loading) await finishLoading(loading);
+    } catch {
+      if (loading) loading.cancel();
+    }
+    if (graphicsLost) return;
+    setProgress(100);
+    launch.hidden = true;
+    canvas.focus({ preventScroll: true });
+    try {
+      localStorage.setItem(lastBuildKey, config.executable);
+    } catch {
+      // The estimate is optional.
     }
   }, { once: true });
+
+  canvas.addEventListener('webglcontextlost', () => {
+    graphicsLost = true;
+    launch.hidden = false;
+    status.textContent = 'The graphics context was lost. Reload to try again.';
+  });
 </script>
 </body>
 </html>

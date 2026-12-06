@@ -18,26 +18,8 @@ func _ready() -> void:
 	scene_view.size_changed.connect(_resize_buffers)
 	_resize_buffers()
 	if OS.has_feature("web"):
-		await _warm_web_view()
-		JavaScriptBridge.eval("window.dispatchEvent(new Event('night-drive:first-frame'));")
-
-
-func _warm_web_view() -> void:
-	# GLES can compile new material and lighting combinations on first sight.
-	# Draw the traffic and close-up once while the browser still covers the canvas.
-	var world := $Game/Scene/World
-	world.set_physics_process(false)
-	var preview: Node3D = world.station.make_loading_preview()
-	world.camera.position = Vector3(9, 1.64, 23)
-	for angle in [-PI / 2.0, -PI / 2.0 - 1.0, -PI / 2.0 + 1.0, PI / 2.0, 0.0]:
-		world.camera.rotation = Vector3(-0.07, angle, 0.0)
-		world.sky_camera.rotation = world.camera.rotation
 		await RenderingServer.frame_post_draw
-	preview.hide()
-	preview.queue_free()
-	world._update_camera(0.0)
-	world.set_physics_process(true)
-	await RenderingServer.frame_post_draw
+		JavaScriptBridge.eval("window.dispatchEvent(new Event('night-drive:first-frame'));")
 
 
 func _input(event: InputEvent) -> void:

@@ -31,6 +31,7 @@ var letters := 0.0
 var lights: StandardMaterial3D
 var traffic_models: Array[ArrayMesh] = []
 var traffic_beam: ArrayMesh
+var traffic_paints: Dictionary[Material, ShaderMaterial] = {}
 var road_cars: Array[RoadCar] = []
 var customer: RoadCar
 var traffic_timer := 4.0
@@ -501,25 +502,6 @@ func _spawn_road_car(x: float, direction: float, for_fuel: bool) -> RoadCar:
 	return vehicle
 
 
-func make_loading_preview() -> Node3D:
-	var preview := Node3D.new()
-	add_child(preview)
-	for direction in [-1.0, 1.0]:
-		for i in range(3):
-			var x: float = 9.0 + direction * Vector3(6, 15, 28)[i]
-			var vehicle := Node3D.new()
-			preview.add_child(vehicle)
-			vehicle.position = Vector3(x, 0.04, world._road_z(x) - direction * 1.26)
-			vehicle.rotation.y = direction * PI / 2.0
-			_add_traffic_visuals(vehicle, i % traffic_models.size())
-	var closeup := Node3D.new()
-	preview.add_child(closeup)
-	closeup.position = Vector3(11.5, 0.0, 22.0)
-	closeup.rotation.y = -PI / 2.0
-	_make_manager_model(closeup)
-	return preview
-
-
 func _add_traffic_visuals(parent: Node3D, model_index: int) -> void:
 	var model := MeshInstance3D.new()
 	model.mesh = traffic_models[model_index]
@@ -569,10 +551,21 @@ func _build_traffic_model(pickup: bool) -> ArrayMesh:
 	var result := ArrayMesh.new()
 	for material in surfaces:
 		var surface := surfaces[material]
-		surface.set_material(material)
+		surface.set_material(_traffic_paint(material))
 		surface.commit(result)
 	vehicle.free()
 	return result
+
+
+func _traffic_paint(source: StandardMaterial3D) -> ShaderMaterial:
+	if traffic_paints.has(source):
+		return traffic_paints[source]
+	var material := ShaderMaterial.new()
+	material.shader = preload("res://assets/traffic_body.gdshader")
+	material.set_shader_parameter("paint", source.albedo_color)
+	material.set_shader_parameter("lamp", source.emission_enabled)
+	traffic_paints[source] = material
+	return material
 
 
 func _build_traffic_beam() -> ArrayMesh:
