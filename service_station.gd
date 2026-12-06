@@ -23,7 +23,7 @@ var garage_open := false
 var garage_lift := 0.0
 var introduced := false
 var manager: Node3D
-var manager_eyes := Vector3.ZERO
+var manager_parts: Array[MeshInstance3D] = []
 var dialogue: PanelContainer
 var dialogue_text: Label
 var hint: Label
@@ -84,15 +84,31 @@ func _make_pump() -> void:
 	world._box(pump, Vector3(0.52, 0.14, 0), Vector3(0.18, 0.047, 0.058), "tire")
 	world._box(pump, Vector3(0.60, 0.52, 0), Vector3(0.046, 0.78, 0.058), "tire")
 	world._box(pump, Vector3(0.52, 0.93, 0), Vector3(0.21, 0.12, 0.09), "steel")
-	var lamp_box: MeshInstance3D = world._box(pump, Vector3(0, 2.55, 0.50), Vector3(0.34, 0.13, 0.29), "light")
-	lamp_box.material_override = lights
-	world._box(pump, Vector3(0, 1.30, 0.57), Vector3(0.11, 2.60, 0.11), "trim", true)
-	var lamp := OmniLight3D.new()
-	pump.add_child(lamp)
-	lamp.position = Vector3(0, 2.43, 0.35)
-	lamp.light_color = Color("#ffe3bb")
-	lamp.light_energy = 0.72
-	lamp.omni_range = 7.0
+	_make_canopy(pump)
+
+
+func _make_canopy(pump: Node3D) -> void:
+	var roof := Node3D.new()
+	pump.add_child(roof)
+	roof.position.z = -1.2
+	world._box(roof, Vector3(0, 3.69, 0), Vector3(7.2, 0.29, 6.2), "roof", true)
+	world._box(roof, Vector3(0, 3.54, 0), Vector3(7.08, 0.08, 6.04), "white")
+	for side in [-1.0, 1.0]:
+		world._box(roof, Vector3(0, 3.71, side * 3.10), Vector3(7.27, 0.32, 0.08), "trim")
+		world._box(roof, Vector3(0, 3.72, side * 3.15), Vector3(7.22, 0.075, 0.028), "tool")
+		world._box(roof, Vector3(side * 3.59, 3.71, 0), Vector3(0.08, 0.32, 6.22), "trim")
+
+		var post := Vector3(side * 2.76, 0, 2.22)
+		world._box(roof, post + Vector3.UP * 1.78, Vector3(0.23, 3.56, 0.23), "steel", true)
+		world._box(roof, post + Vector3.UP * 0.25, Vector3(0.40, 0.50, 0.40), "concrete", true)
+		var housing: MeshInstance3D = world._box(roof, Vector3(side * 1.80, 3.47, -0.36), Vector3(0.55, 0.08, 0.36), "light")
+		housing.material_override = lights
+		var lamp := OmniLight3D.new()
+		roof.add_child(lamp)
+		lamp.position = Vector3(side * 1.80, 3.39, -0.36)
+		lamp.light_color = Color("#ffe7c4")
+		lamp.light_energy = 1.05
+		lamp.omni_range = 6.6
 
 
 func _make_interface(ui_root: Control) -> void:
@@ -132,10 +148,18 @@ func _make_interface(ui_root: Control) -> void:
 	var conversation := VBoxContainer.new()
 	dialogue.add_child(conversation)
 	conversation.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var conversation_header := HBoxContainer.new()
+	conversation.add_child(conversation_header)
 	var speaker := Label.new()
 	speaker.text = "MANAGER"
 	speaker.modulate = Color("#e9c783")
-	conversation.add_child(speaker)
+	speaker.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	conversation_header.add_child(speaker)
+	var dismiss := Label.new()
+	dismiss.text = "Look away to end"
+	dismiss.modulate = Color("#a7adc0")
+	dismiss.add_theme_font_size_override("font_size", 14)
+	conversation_header.add_child(dismiss)
 	dialogue_text = Label.new()
 	dialogue_text.text = INTRO
 	dialogue_text.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -156,18 +180,21 @@ func _make_interface(ui_root: Control) -> void:
 	prompt.hide()
 
 
+func in_conversation() -> bool:
+	return is_instance_valid(manager)
+
+
 func interact(camera: Camera3D, player: CharacterBody3D) -> bool:
-	if is_instance_valid(manager):
-		if dialogue_text.visible_characters < INTRO.length():
-			letters = INTRO.length()
-			dialogue_text.visible_characters = INTRO.length()
-			return true
+	if in_conversation():
+		letters = INTRO.length()
+		dialogue_text.visible_characters = INTRO.length()
+		return true
 	var target := _focus(camera, player)
 	match target:
 		"door":
 			door_open = not door_open
 			if not introduced:
-				_introduce(camera, player)
+				_introduce(camera)
 		"garage":
 			garage_open = not garage_open
 		"pump":
@@ -179,7 +206,7 @@ func interact(camera: Camera3D, player: CharacterBody3D) -> bool:
 
 
 func _focus(camera: Camera3D, player: CharacterBody3D) -> String:
-	if _looking_at(camera, shop.to_global(Vector3(-0.61, 1.20, -4.03)), 2.6):
+	if _looking_at(camera, shop.to_global(Vector3(-0.61, 1.42, -4.03)), 2.8):
 		return "door"
 	var inside := shop.to_local(player.global_position)
 	if inside.z > -3.82 and inside.z < 3.87 and absf(inside.x) < 6.36:
@@ -195,32 +222,80 @@ func _looking_at(camera: Camera3D, target: Vector3, reach: float) -> bool:
 	return distance.length_squared() < reach * reach and -camera.global_basis.z.dot(distance.normalized()) > 0.82
 
 
-func _introduce(camera: Camera3D, player: CharacterBody3D) -> void:
+func _introduce(camera: Camera3D) -> void:
 	introduced = true
 	manager = Node3D.new()
 	add_child(manager)
-	var forward := -camera.global_basis.z
-	forward.y = 0
-	manager.position = player.position + forward.normalized() * 1.30
-	manager.look_at(Vector3(player.position.x, manager.position.y, player.position.z), Vector3.UP, true)
-	manager_eyes = manager.position + Vector3.UP * 1.56
-	world._box(manager, Vector3(0, 0.87, 0), Vector3(0.61, 0.59, 0.31), "uniform")
-	world._box(manager, Vector3(0, 1.46, 0), Vector3(0.35, 0.40, 0.31), "skin")
-	world._box(manager, Vector3(0, 1.68, -0.015), Vector3(0.39, 0.13, 0.35), "trim")
-	world._box(manager, Vector3(0, 1.635, 0.15), Vector3(0.35, 0.045, 0.23), "trim")
-	for side in [-1, 1]:
-		world._box(manager, Vector3(side * 0.09, 1.50, 0.16), Vector3(0.055, 0.031, 0.023), "tire")
-		world._box(manager, Vector3(side * 0.15, 0.32, 0), Vector3(0.23, 0.63, 0.24), "trim")
-		world._box(manager, Vector3(side * 0.37, 0.91, 0), Vector3(0.15, 0.53, 0.19), "uniform")
+	var toward_view := -camera.global_basis.z
+	var manager_eyes := camera.global_position + toward_view * 0.49
+	manager.global_position = manager_eyes - Vector3.UP * 1.64
+	var camera_at_floor_height := Vector3(camera.global_position.x, manager.global_position.y, camera.global_position.z)
+	manager.look_at(camera_at_floor_height, Vector3.UP, true)
+	_make_manager_model()
+	for part: MeshInstance3D in manager.find_children("*", "MeshInstance3D", true, false):
+		manager_parts.append(part)
+
 	var face_light := OmniLight3D.new()
 	manager.add_child(face_light)
-	face_light.position = Vector3(0, 1.74, 0.54)
-	face_light.light_color = Color("#ffe0bc")
-	face_light.light_energy = 0.55
-	face_light.omni_range = 2.0
+	face_light.position = Vector3(-0.13, 1.77, 0.41)
+	face_light.light_color = Color("#e8dcc6")
+	face_light.light_energy = 0.36
+	face_light.omni_range = 1.45
 	letters = 0.0
 	dialogue_text.visible_characters = 0
 	dialogue.show()
+
+
+func _make_manager_model() -> void:
+	var oval := SphereMesh.new()
+	oval.radius = 1.0
+	oval.height = 2.0
+	oval.radial_segments = 24
+	oval.rings = 12
+	_manager_oval(manager, oval, Vector3(0, 1.03, 0), Vector3(0.29, 0.33, 0.15), "uniform")
+	_manager_oval(manager, oval, Vector3(0, 1.34, 0), Vector3(0.071, 0.13, 0.076), "skin")
+	world._box(manager, Vector3(-0.12, 1.12, 0.142), Vector3(0.10, 0.035, 0.018), "white")
+
+	var head := Node3D.new()
+	manager.add_child(head)
+	head.position.y = 1.64
+	_manager_oval(head, oval, Vector3(0, 0.035, -0.033), Vector3(0.163, 0.224, 0.142), "skin")
+	_manager_oval(head, oval, Vector3(-0.009, -0.143, 0.013), Vector3(0.126, 0.105, 0.105), "skin")
+	_manager_oval(head, oval, Vector3(0.003, 0.173, -0.056), Vector3(0.166, 0.094, 0.137), "hair")
+
+	for side in [-1.0, 1.0]:
+		_manager_oval(manager, oval, Vector3(side * 0.13, 0.36, 0), Vector3(0.106, 0.40, 0.105), "trim")
+		var arm := _manager_oval(manager, oval, Vector3(side * 0.31, 0.98, 0), Vector3(0.086, 0.27, 0.094), "uniform")
+		arm.rotation.z = side * 0.12
+		_manager_oval(manager, oval, Vector3(side * 0.35, 0.72, 0.02), Vector3(0.055, 0.097, 0.044), "skin")
+
+		_manager_oval(head, oval, Vector3(side * 0.157, -0.035, -0.028), Vector3(0.032, 0.059, 0.044), "skin")
+		_manager_oval(head, oval, Vector3(side * 0.096, -0.076, 0.074), Vector3(0.064, 0.055, 0.052), "skin")
+		var eye := Vector3(side * 0.072, side * 0.009, 0.106)
+		_manager_oval(head, oval, eye, Vector3(0.057, 0.039, 0.033), "skin_shadow")
+		_manager_oval(head, oval, eye + Vector3(0, 0, 0.024), Vector3(0.043, 0.021 + side * 0.003, 0.022), "sclera")
+		_manager_oval(head, oval, eye + Vector3(-side * 0.008, 0, 0.043), Vector3(0.014, 0.016, 0.005), "iris")
+		_manager_oval(head, oval, eye + Vector3(-side * 0.008, 0, 0.047), Vector3(0.006, 0.009, 0.003), "tire")
+		_manager_oval(head, oval, eye + Vector3(-side * 0.008 - 0.003, 0.005, 0.050), Vector3(0.0028, 0.0028, 0.0025), "sclera")
+		var brow := _manager_oval(head, oval, eye + Vector3(0, 0.045, 0.008), Vector3(0.050, 0.009, 0.012), "hair")
+		brow.rotation.z = side * 0.19
+
+	_manager_oval(head, oval, Vector3(0.001, -0.032, 0.113), Vector3(0.027, 0.064, 0.042), "skin")
+	_manager_oval(head, oval, Vector3(0.004, -0.063, 0.153), Vector3(0.035, 0.026, 0.039), "skin")
+	var mouth := _manager_oval(head, oval, Vector3(0.011, -0.129, 0.118), Vector3(0.077, 0.022, 0.023), "lip")
+	mouth.rotation.z = 0.09
+	var smile := _manager_oval(head, oval, Vector3(0.014, -0.128, 0.139), Vector3(0.063, 0.010, 0.006), "skin_shadow")
+	smile.rotation.z = 0.09
+	for tooth in range(6):
+		var x := (tooth - 2.5) * 0.014
+		world._box(head, Vector3(0.015 + x, -0.126 + x * 0.09, 0.145), Vector3(0.012, 0.008, 0.006), "sclera")
+
+
+func _manager_oval(parent: Node3D, mesh: SphereMesh, at: Vector3, size: Vector3, key: String) -> MeshInstance3D:
+	var piece: MeshInstance3D = world._instance(parent, mesh, world.materials[key])
+	piece.position = at
+	piece.scale = size
+	return piece
 
 
 func tick(delta: float, camera: Camera3D, player: CharacterBody3D, driving: bool) -> void:
@@ -229,15 +304,37 @@ func tick(delta: float, camera: Camera3D, player: CharacterBody3D, driving: bool
 	var at: Vector3 = world.car.position if driving else player.position
 	_update_traffic(delta, at)
 	_update_fuel(delta, player.position, driving)
-	if is_instance_valid(manager):
-		if driving or not _looking_at(camera, manager_eyes, 4.0):
+	if in_conversation():
+		if not _manager_in_view(camera):
 			manager.queue_free()
 			manager = null
+			manager_parts.clear()
 			dialogue.hide()
 		else:
 			letters += delta * 74.0
 			dialogue_text.visible_characters = floori(letters)
 	_update_prompt(camera, player, driving)
+
+
+func _manager_in_view(camera: Camera3D) -> bool:
+	var frustum := camera.get_frustum()
+	for piece in manager_parts:
+		var bounds := piece.get_aabb()
+		var pose := piece.global_transform
+		var center := pose * bounds.get_center()
+		var half := bounds.size * 0.5
+		var outside := false
+		for plane in frustum:
+			# Check each mesh's transformed bounds against the viewing volume.
+			var extent := absf(plane.normal.dot(pose.basis.x)) * half.x
+			extent += absf(plane.normal.dot(pose.basis.y)) * half.y
+			extent += absf(plane.normal.dot(pose.basis.z)) * half.z
+			if plane.distance_to(center) > extent:
+				outside = true
+				break
+		if not outside:
+			return true
+	return false
 
 
 func _update_garage(delta: float, player: CharacterBody3D, driving: bool) -> void:
@@ -282,7 +379,7 @@ func _update_fuel(delta: float, at: Vector3, driving: bool) -> void:
 
 func _update_prompt(camera: Camera3D, player: CharacterBody3D, driving: bool) -> void:
 	var text := ""
-	if not driving and not is_instance_valid(manager):
+	if not driving and not in_conversation():
 		if fueling:
 			text = "Filling tank… %d%%" % floori(fuel / FUEL_SECONDS * 100.0)
 		elif notice_timer > 0 and player.position.distance_to(PUMP) < 5.0:

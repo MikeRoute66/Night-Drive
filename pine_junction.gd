@@ -62,11 +62,13 @@ func _make_materials() -> void:
 		["trim", "#373d37"], ["bay", "#302d27"], ["tire", "#242624"],
 		["glass", "#4b6969"], ["body", "#b14332"], ["steel", "#a5a299"],
 		["red", "#ae342a"], ["light", "#fff1ca"], ["tool", "#8d332a"],
-		["pickup", "#8e663e"], ["sedan", "#4e777e"], ["skin", "#c48d66"], ["uniform", "#637963"]
+		["pickup", "#8e663e"], ["sedan", "#4e777e"], ["skin", "#b9917d"], ["uniform", "#637963"],
+		["skin_shadow", "#554047"], ["sclera", "#e4dfd1"], ["iris", "#78928f"],
+		["hair", "#2c2325"], ["lip", "#8b5252"]
 	]:
 		var mat := StandardMaterial3D.new()
 		mat.albedo_color = Color(entry[1])
-		mat.roughness = 0.38 if entry[0] in ["body", "glass", "steel"] else 0.9
+		mat.roughness = 0.38 if entry[0] in ["body", "glass", "steel", "sclera", "iris"] else 0.9
 		materials[entry[0]] = mat
 
 
@@ -672,6 +674,8 @@ func _physics_process(delta: float) -> void:
 	var steering := _axis(KEY_D, KEY_RIGHT, KEY_A, KEY_LEFT)
 	if driving:
 		_drive(delta, throttle, steering)
+	elif station.in_conversation():
+		player.velocity = Vector3.ZERO
 	else:
 		var direction := Vector3(steering, 0.0, -throttle).limit_length().rotated(Vector3.UP, yaw)
 		var pace := 7.0 if Input.is_physical_key_pressed(KEY_SHIFT) else 4.3
