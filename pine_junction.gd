@@ -1,14 +1,23 @@
 extends Node3D
 
-const ROAD_RADIUS := 20.0
-const STRAIGHT := 33.0
+const CHUNK_SIZE := 56.0
+const CHUNK_RADIUS := 2
+const BEND_INTERVAL := 144.0
+const ROAD_CENTER := 20.0
 const ROAD_HALF_WIDTH := 3.8
 const PARK := Vector3(6, 0, 25.6)
 const CAR_YAW := -PI / 2.0
 
 var rng := RandomNumberGenerator.new()
 var materials: Dictionary = {}
-var road: PackedVector3Array
+var road_noise := FastNoiseLite.new()
+var forest_chunks: Dictionary[Vector2i, Node3D] = {}
+var road_chunks: Dictionary[int, Node3D] = {}
+var active_chunk := Vector2i.ZERO
+var ground_mesh: BoxMesh
+var trunk_mesh: CylinderMesh
+var needle_mesh: ArrayMesh
+var rock_mesh: SphereMesh
 var player: CharacterBody3D
 var car: CharacterBody3D
 @export var sky_camera: Camera3D
@@ -23,18 +32,17 @@ var yaw := PI
 var pitch := -0.07
 var speed := 0.0
 var wheels: Array[Node3D] = []
-var motion := Transform3D.IDENTITY
 
 
 func _ready() -> void:
 	rng.seed = 12763
 	_make_materials()
 	_make_lighting()
-	_make_road()
+	_make_landscape()
 	_make_shop()
-	_make_forest()
 	_make_car()
 	_make_player()
+	_stream_landscape(player.position)
 	_update_camera(0.0)
 
 
@@ -116,54 +124,109 @@ func _make_lighting() -> void:
 	add_child(moon)
 
 
-func _make_road() -> void:
-	_box(self, Vector3(0, -0.32, 0), Vector3(204, 0.64, 164), "grass", true)
-	for i in range(45):
-		road.append(Vector3(lerpf(-STRAIGHT, STRAIGHT, i / 45.0), 0.04, ROAD_RADIUS))
-	for i in range(56):
-		var angle := PI * i / 56.0
-		road.append(Vector3(STRAIGHT + ROAD_RADIUS * sin(angle), 0.04, ROAD_RADIUS * cos(angle)))
-	for i in range(45):
-		road.append(Vector3(lerpf(STRAIGHT, -STRAIGHT, i / 45.0), 0.04, -ROAD_RADIUS))
-	for i in range(56):
-		var angle := PI * i / 56.0
-		road.append(Vector3(-STRAIGHT - ROAD_RADIUS * sin(angle), 0.04, -ROAD_RADIUS * cos(angle)))
-	_ribbon(0.0, 4.8, 0.014, "dirt")
-	_ribbon(0.0, ROAD_HALF_WIDTH, 0.03, "asphalt")
-	_ribbon(-3.45, 0.055, 0.038, "white")
-	_ribbon(3.45, 0.055, 0.038, "white")
-	for i in range(0, road.size() - 1, 4):
-		var direction := road[i + 1] - road[i]
-		var dash := _box(self, road[i] + direction * 0.55, Vector3(0.13, 0.008, direction.length() * 1.15), "paint")
-		dash.rotation.y = atan2(direction.x, direction.z)
+func _make_landscape() -> void:
+	var floor_body := StaticBody3D.new()
+	var collider := CollisionShape3D.new()
+	collider.shape = WorldBoundaryShape3D.new()
+	floor_body.add_child(collider)
+	add_child(floor_body)
+
 	_box(self, Vector3(1, -0.045, 31), Vector3(28, 0.14, 19), "dirt")
 	_box(self, Vector3(-4, -0.025, 28.4), Vector3(13, 0.13, 10), "concrete")
-	for x in [-96, 96]:
-		_collision_box(self, Vector3(x, 2, 0), Vector3(1, 5, 150))
-	for z in [-72, 72]:
-		_collision_box(self, Vector3(0, 2, z), Vector3(194, 5, 1))
+
+	rng.randomize()
+	road_noise.seed = rng.randi_range(0, 2147483647)
+	ground_mesh = BoxMesh.new()
+	ground_mesh.size = Vector3(CHUNK_SIZE, 0.08, CHUNK_SIZE)
+	trunk_mesh = CylinderMesh.new()
+	trunk_mesh.top_radius = 0.54
+	trunk_mesh.bottom_radius = 1.0
+	trunk_mesh.height = 1
+	trunk_mesh.radial_segments = 7
+	trunk_mesh.rings = 0
+	needle_mesh = _pine_mesh()
+	rock_mesh = SphereMesh.new()
+	rock_mesh.radius = 1
+	rock_mesh.height = 2
+	rock_mesh.radial_segments = 7
+	rock_mesh.rings = 3
 
 
-func _ribbon(offset: float, width: float, height: float, key: String) -> void:
+func _stream_landscape(at: Vector3) -> void:
+	var center := Vector2i(floori(at.x / CHUNK_SIZE), floori(at.z / CHUNK_SIZE))
+	if center == active_chunk and not forest_chunks.is_empty():
+		return
+	var road_column_changed := center.x != active_chunk.x or road_chunks.is_empty()
+	active_chunk = center
+
+	for cell: Vector2i in forest_chunks.keys():
+		var offset := (cell - center).abs()
+		if maxi(offset.x, offset.y) > CHUNK_RADIUS:
+			forest_chunks[cell].queue_free()
+			forest_chunks.erase(cell)
+	for z in range(center.y - CHUNK_RADIUS, center.y + CHUNK_RADIUS + 1):
+		for x in range(center.x - CHUNK_RADIUS, center.x + CHUNK_RADIUS + 1):
+			var cell := Vector2i(x, z)
+			if not forest_chunks.has(cell):
+				forest_chunks[cell] = _make_forest_chunk(cell)
+
+	if road_column_changed:
+		for x: int in road_chunks.keys():
+			if absi(x - center.x) > CHUNK_RADIUS:
+				road_chunks[x].queue_free()
+				road_chunks.erase(x)
+		for x in range(center.x - CHUNK_RADIUS, center.x + CHUNK_RADIUS + 1):
+			if not road_chunks.has(x):
+				road_chunks[x] = _make_road_chunk(x)
+
+
+func _road_z(x: float) -> float:
+	# Between bends, both ends of each segment flatten into a straight.
+	var distance := maxf(0.0, absf(x) - 40.0)
+	var section := floori(distance / BEND_INTERVAL)
+	var progress := fposmod(distance, BEND_INTERVAL) / BEND_INTERVAL
+	var direction := signf(x)
+	var start := 0.0
+	if section > 0:
+		start = _bend_offset(section, direction)
+	return ROAD_CENTER + lerpf(start, _bend_offset(section + 1, direction), smoothstep(0.18, 0.82, progress))
+
+
+func _bend_offset(section: int, direction: float) -> float:
+	return road_noise.get_noise_1d(section * 389.0 * direction) * 45.0
+
+
+func _make_road_chunk(column: int) -> Node3D:
+	var chunk := Node3D.new()
+	add_child(chunk)
+	chunk.position.x = column * CHUNK_SIZE
+	var steps := int(CHUNK_SIZE) / 2
+	var centerline := PackedFloat32Array()
+	for i in range(steps + 1):
+		centerline.append(_road_z(chunk.position.x + i * 2.0))
+	_ribbon(chunk, centerline, 0.0, 4.8, 0.014, "dirt")
+	_ribbon(chunk, centerline, 0.0, ROAD_HALF_WIDTH, 0.03, "asphalt")
+	_ribbon(chunk, centerline, -3.45, 0.055, 0.038, "white")
+	_ribbon(chunk, centerline, 3.45, 0.055, 0.038, "white")
+	_ribbon(chunk, centerline, 0.0, 0.07, 0.04, "paint", 4)
+	return chunk
+
+
+func _ribbon(parent: Node3D, centerline: PackedFloat32Array, offset: float, width: float, height: float, key: String, stride := 1) -> void:
 	var mesh := SurfaceTool.new()
 	mesh.begin(Mesh.PRIMITIVE_TRIANGLES)
-	for i in road.size():
-		var next := (i + 1) % road.size()
-		var right := _road_side(i)
-		var next_right := _road_side(next)
-		var a := road[i] + right * (offset - width)
-		var b := road[i] + right * (offset + width)
-		var c := road[next] + next_right * (offset - width)
-		var d := road[next] + next_right * (offset + width)
+	for i in range(0, centerline.size() - 1, stride):
+		var start := Vector3(i * 2.0, height, centerline[i] + offset)
+		var finish := Vector3((i + 1) * 2.0, height, centerline[i + 1] + offset)
+		var across := Vector3(0, 0, width)
+		var a := start - across
+		var b := start + across
+		var c := finish - across
+		var d := finish + across
 		for vertex: Vector3 in [a, c, b, b, c, d]:
 			mesh.set_normal(Vector3.UP)
-			mesh.add_vertex(Vector3(vertex.x, height, vertex.z))
-	_instance(self, mesh.commit(), materials[key])
-
-
-func _road_side(i: int) -> Vector3:
-	var direction := road[(i + 1) % road.size()] - road[posmod(i - 1, road.size())]
-	return Vector3(-direction.z, 0, direction.x).normalized()
+			mesh.add_vertex(vertex)
+	_instance(parent, mesh.commit(), materials[key])
 
 
 func _make_shop() -> void:
@@ -238,21 +301,36 @@ func _sign(parent: Node3D, words: String, at: Vector3, angle: float, pixel: floa
 	sign.position = at
 
 
-func _make_forest() -> void:
+func _make_forest_chunk(cell: Vector2i) -> Node3D:
+	var chunk := Node3D.new()
+	add_child(chunk)
+	chunk.position = Vector3(cell.x * CHUNK_SIZE, 0, cell.y * CHUNK_SIZE)
+	_instance(chunk, ground_mesh, materials["grass"]).position = Vector3(CHUNK_SIZE / 2.0, -0.04, CHUNK_SIZE / 2.0)
+	var tree_body := StaticBody3D.new()
+	chunk.add_child(tree_body)
+
 	var trunks: Array[Transform3D] = []
 	var crowns: Array[Array] = [[], [], []]
 	var stones: Array[Transform3D] = []
 	var shrubs: Array[Transform3D] = []
-	for i in range(940):
-		var point := Vector3(rng.randf_range(-103, 103), 0, rng.randf_range(-82, 82))
-		var road_distance := _distance_from_road(point)
-		if road_distance < 5.9 or _in_lot(point, 1.8):
+	for i in range(86):
+		var point := _forest_point()
+		var world_point := chunk.position + point
+		if _distance_from_road(world_point) < 5.9 or _in_lot(world_point, 1.8):
+			continue
+		# A parked car can outlive the forest chunk around it.
+		if world_point.distance_squared_to(car.position) < 9.0:
 			continue
 		var height := rng.randf_range(4.0, 10.5)
 		var width := rng.randf_range(0.15, 0.30)
 		trunks.append(_transform(point + Vector3.UP * height * 0.39, Vector3(width, height * 0.78, width), 0.0))
-		if absf(point.x) < 95 and absf(point.z) < 71:
-			_collision_box(self, point + Vector3.UP, Vector3(width * 1.6, 2.0, width * 1.6))
+		var collider := CollisionShape3D.new()
+		var shape := BoxShape3D.new()
+		shape.size = Vector3(width * 1.6, 2.0, width * 1.6)
+		collider.shape = shape
+		tree_body.add_child(collider)
+		collider.position = point + Vector3.UP
+
 		var crown_width := height * rng.randf_range(0.18, 0.29)
 		var spin := rng.randf_range(0, TAU)
 		for tier in range(4):
@@ -263,9 +341,10 @@ func _make_forest() -> void:
 				Vector3(tier_width, height * 0.45, tier_width),
 				spin + tier * 0.61
 			))
-	for i in range(480):
-		var point := Vector3(rng.randf_range(-84, 84), 0, rng.randf_range(-61, 61))
-		if _distance_from_road(point) < 4.9 or _in_lot(point, 0.7):
+	for i in range(43):
+		var point := _forest_point()
+		var world_point := chunk.position + point
+		if _distance_from_road(world_point) < 4.9 or _in_lot(world_point, 0.7):
 			continue
 		var size := rng.randf_range(0.19, 0.89)
 		var spin := rng.randf_range(0, TAU)
@@ -273,23 +352,16 @@ func _make_forest() -> void:
 			stones.append(_transform(point + Vector3.UP * size * 0.12, Vector3(size, size * 0.58, size * 0.78), spin))
 		else:
 			shrubs.append(_transform(point + Vector3.UP * size * 0.14, Vector3(size, size * 0.64, size), spin))
-	var trunk := CylinderMesh.new()
-	trunk.top_radius = 0.54
-	trunk.bottom_radius = 1.0
-	trunk.height = 1
-	trunk.radial_segments = 7
-	trunk.rings = 0
-	_batch(trunk, "bark", trunks)
-	var needles := _pine_mesh()
+	_batch(chunk, trunk_mesh, "bark", trunks)
 	for i in range(3):
-		_batch(needles, ["needle_dark", "needle_mid", "needle_light"][i], crowns[i])
-	var rock := SphereMesh.new()
-	rock.radius = 1
-	rock.height = 2
-	rock.radial_segments = 7
-	rock.rings = 3
-	_batch(rock, "stone", stones)
-	_batch(needles, "undergrowth", shrubs)
+		_batch(chunk, needle_mesh, ["needle_dark", "needle_mid", "needle_light"][i], crowns[i])
+	_batch(chunk, rock_mesh, "stone", stones)
+	_batch(chunk, needle_mesh, "undergrowth", shrubs)
+	return chunk
+
+
+func _forest_point() -> Vector3:
+	return Vector3(rng.randf_range(0.0, CHUNK_SIZE), 0, rng.randf_range(0.0, CHUNK_SIZE))
 
 
 func _pine_mesh() -> ArrayMesh:
@@ -313,7 +385,9 @@ func _transform(at: Vector3, scale_by: Vector3, angle: float) -> Transform3D:
 	return Transform3D(Basis(Vector3.UP, angle).scaled(scale_by), at)
 
 
-func _batch(mesh: Mesh, key: String, transforms: Array) -> void:
+func _batch(parent: Node3D, mesh: Mesh, key: String, transforms: Array) -> void:
+	if transforms.is_empty():
+		return
 	var multi := MultiMesh.new()
 	multi.transform_format = MultiMesh.TRANSFORM_3D
 	multi.mesh = mesh
@@ -323,12 +397,11 @@ func _batch(mesh: Mesh, key: String, transforms: Array) -> void:
 	var batch := MultiMeshInstance3D.new()
 	batch.multimesh = multi
 	batch.material_override = materials[key]
-	add_child(batch)
+	parent.add_child(batch)
 
 
 func _distance_from_road(point: Vector3) -> float:
-	var center := Vector2(clampf(point.x, -STRAIGHT, STRAIGHT), 0)
-	return absf(Vector2(point.x, point.z).distance_to(center) - ROAD_RADIUS)
+	return absf(point.z - _road_z(point.x))
 
 
 func _in_lot(point: Vector3, margin: float) -> bool:
@@ -520,7 +593,7 @@ func _make_player() -> void:
 	collider.position.y = capsule.height / 2.0
 	camera = Camera3D.new()
 	camera.fov = 73
-	camera.far = 182
+	camera.far = 110
 	add_child(camera)
 	camera.make_current()
 
@@ -546,6 +619,7 @@ func _unhandled_input(event: InputEvent) -> void:
 					car.rotation.y = CAR_YAW
 					speed = 0.0
 					car.velocity = Vector3.ZERO
+					_stream_landscape(car.position)
 					_update_camera(0.0)
 
 
@@ -599,6 +673,7 @@ func _physics_process(delta: float) -> void:
 		player.velocity.z = direction.z * pace
 		player.velocity.y -= 22.0 * delta
 		player.move_and_slide()
+	_stream_landscape(car.position if driving else player.position)
 	_update_camera(delta)
 
 

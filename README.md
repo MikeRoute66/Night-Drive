@@ -1,6 +1,6 @@
 # Pine Junction
 
-A small Godot 4.5.1 driving sandbox. Explore the mechanic shop on foot, then take the coupe around a paved loop through the pines at night. Asphalt, concrete, siding, bark, and ground use tiled procedural textures.
+A small Godot 4.5.1 driving sandbox. Explore the mechanic shop on foot, then take the coupe around an open-ended road through the pines at night. Asphalt, concrete, siding, bark, and ground use tiled procedural textures.
 
 ## Play
 
@@ -18,7 +18,7 @@ Open `project.godot` in Godot 4.5.1 and press F6 with `main.tscn` open, or press
 | R | | Reset the coupe to the shop |
 | Esc | Release the mouse | Release the mouse |
 
-Driving uses a cockpit camera. The pixel effect scans each full row from left to right and turns pixels black when they are dimmer than an earlier foreground pixel in the row. Sky pixels stay visible and never affect the sort.
+Driving uses a cockpit camera. The road extends in both directions with stretches of straight pavement between bends. Forest chunks load around you and are discarded out of range. Returning to a discarded chunk generates fresh tree placements. The pixel effect scans each full row from left to right and turns pixels black when they are dimmer than an earlier foreground pixel in the row. Sky pixels stay visible and never affect the sort.
 
 ## GitHub Pages
 
