@@ -28,26 +28,25 @@
   }
   h1 span { color: #ffc27a; text-shadow: 0 0 32px #ed7c3438; }
   .loading { width: min(320px, 80%); margin-inline: auto; }
-  progress {
-    display: block;
-    width: 100%;
+  .track {
     height: 6px;
-    appearance: none;
-    border: 0;
     border-radius: 2px;
     overflow: hidden;
     background: #343747;
-    color: #ffc27a;
   }
-  progress::-webkit-progress-bar { background: #343747; }
-  progress::-webkit-progress-value { background: #ffc27a; }
-  progress::-moz-progress-bar { background: #ffc27a; }
-  output {
-    display: block;
-    margin-top: 12px;
-    color: #aaaec0;
-    font: 500 12px ui-monospace, monospace;
-    letter-spacing: 0.18em;
+  .fill {
+    height: 100%;
+    background: #ffc27a;
+    transform: scaleX(0);
+    transform-origin: left;
+    will-change: transform;
+  }
+  progress {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    clip-path: inset(50%);
+    overflow: hidden;
   }
   #status { color: #ffc27a; font: 14px/1.5 system-ui, sans-serif; }
   #status:empty { display: none; }
@@ -61,7 +60,7 @@ $GODOT_HEAD_INCLUDE
     <h1 id="title">Night <span>Drive</span></h1>
     <div class="loading">
       <progress id="progress" value="0" max="100" aria-label="Loading game"></progress>
-      <output id="percent" aria-hidden="true">0%</output>
+      <div class="track" aria-hidden="true"><div id="fill" class="fill"></div></div>
     </div>
     <p id="status" role="alert"></p>
   </main>
@@ -71,12 +70,57 @@ $GODOT_HEAD_INCLUDE
   const canvas = document.querySelector('#canvas');
   const launch = document.querySelector('#launch');
   const progress = document.querySelector('#progress');
-  const percent = document.querySelector('#percent');
+  const fill = document.querySelector('#fill');
   const status = document.querySelector('#status');
 
+  const config = $GODOT_CONFIG;
+  const lastBuildKey = 'night-drive:last-loaded-build';
+
   function setProgress(value) {
-    progress.value = Math.max(progress.value, value);
-    percent.textContent = progress.value + '%';
+    const next = Math.floor(Math.max(progress.value, value));
+    if (next === progress.value) return;
+    progress.value = next;
+  }
+
+  function estimateLoadTime() {
+    // Fresh and repeat browser runs reached their first frame in about 36s and 6s.
+    try {
+      if (localStorage.getItem(lastBuildKey) === config.executable) return 6000;
+    } catch {
+      // Loading still works in browsers that disallow storage.
+    }
+    return 36000;
+  }
+
+  function estimatedProgress(elapsed, estimate) {
+    const time = Math.min(1, Math.max(0, elapsed / estimate));
+    const eased = time * (0.15 + 0.85 * time ** 1.4);
+    const overtime = Math.max(0, elapsed - estimate);
+    return 92 * eased + 6 * (1 - Math.exp(-overtime / 15000));
+  }
+
+  function animateBar(estimate) {
+    // Transform keyframes keep the fill moving while the game compiles on the main thread.
+    const duration = estimate + 45000;
+    const samples = Array.from({ length: 21 }, (_, i) => estimate * i / 20);
+    samples.push(estimate + 5000, estimate + 10000, estimate + 20000, duration);
+    return fill.animate(samples.map((time) => ({
+      offset: time / duration,
+      transform: 'scaleX(' + estimatedProgress(time, estimate) / 100 + ')',
+    })), { duration, fill: 'forwards' });
+  }
+
+  async function finishLoading(loading) {
+    const current = new DOMMatrixReadOnly(getComputedStyle(fill).transform).a;
+    const from = Math.min(0.98, Math.max(0, current));
+    loading.cancel();
+    const finish = fill.animate([
+      { transform: 'scaleX(' + from + ')' },
+      { transform: 'scaleX(1)' },
+    ], { duration: 230 + (1 - from) * 400, easing: 'cubic-bezier(.35, .12, .65, .5)', fill: 'forwards' });
+    await finish.finished;
+    setProgress(100);
+    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
   }
 
   const firstFrame = new Promise((resolve) => {
@@ -84,24 +128,35 @@ $GODOT_HEAD_INCLUDE
   });
 
   window.addEventListener('DOMContentLoaded', async () => {
+    const started = performance.now();
+    const estimate = estimateLoadTime();
+    const loading = animateBar(estimate);
+    let animation;
+
+    function advance(now) {
+      setProgress(estimatedProgress(now - started, estimate));
+      animation = requestAnimationFrame(advance);
+    }
+
     try {
-      const game = new Engine($GODOT_CONFIG);
+      const game = new Engine(config);
+      animation = requestAnimationFrame(advance);
       await Promise.all([
-        game.startGame({
-          canvas,
-          onProgress(current, total) {
-            if (total > 0) setProgress(Math.min(96, Math.round(current / total * 96)));
-          },
-        }),
+        game.startGame({ canvas }),
         firstFrame,
       ]);
-      setProgress(100);
-      // Leave the completed bar visible across a browser paint before revealing the canvas.
-      requestAnimationFrame(() => requestAnimationFrame(() => {
-        launch.hidden = true;
-        canvas.focus({ preventScroll: true });
-      }));
+      cancelAnimationFrame(animation);
+      await finishLoading(loading);
+      launch.hidden = true;
+      canvas.focus({ preventScroll: true });
+      try {
+        localStorage.setItem(lastBuildKey, config.executable);
+      } catch {
+        // The estimate is optional.
+      }
     } catch (error) {
+      cancelAnimationFrame(animation);
+      loading.pause();
       status.textContent = String(error);
     }
   }, { once: true });

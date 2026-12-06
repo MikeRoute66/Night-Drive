@@ -25,7 +25,7 @@ var station := preload("res://service_station.gd").new()
 
 var camera: Camera3D
 var steering_wheel: Node3D
-var headlamps: Array[SpotLight3D] = []
+var road_headlight: SpotLight3D
 var headlight_lenses: StandardMaterial3D
 var headlights_on := true
 var driving := false
@@ -62,13 +62,11 @@ func _make_materials() -> void:
 		["trim", "#373d37"], ["bay", "#302d27"], ["tire", "#242624"],
 		["glass", "#4b6969"], ["body", "#b14332"], ["steel", "#a5a299"],
 		["red", "#ae342a"], ["light", "#fff1ca"], ["tool", "#8d332a"],
-		["pickup", "#8e663e"], ["sedan", "#4e777e"], ["skin", "#b9917d"], ["uniform", "#637963"],
-		["skin_shadow", "#554047"], ["sclera", "#e4dfd1"], ["iris", "#78928f"],
-		["hair", "#2c2325"], ["lip", "#8b5252"]
+		["pickup", "#8e663e"], ["sedan", "#4e777e"], ["skin", "#b9917d"], ["uniform", "#637963"]
 	]:
 		var mat := StandardMaterial3D.new()
 		mat.albedo_color = Color(entry[1])
-		mat.roughness = 0.38 if entry[0] in ["body", "glass", "steel", "sclera", "iris"] else 0.9
+		mat.roughness = 0.38 if entry[0] in ["body", "glass", "steel"] else 0.9
 		materials[entry[0]] = mat
 
 
@@ -123,8 +121,6 @@ func _make_lighting() -> void:
 	moon.rotation_degrees = Vector3(-41, -32, 0)
 	moon.light_color = Color("#b9d0ff")
 	moon.light_energy = 0.22
-	moon.shadow_enabled = true
-	moon.directional_shadow_max_distance = 72
 	add_child(moon)
 
 
@@ -447,18 +443,6 @@ func _make_car() -> void:
 		headlight.rotation.y = side * 0.28
 		headlight.rotation.x = 0.17
 		headlight.material_override = headlight_lenses
-		var beam := SpotLight3D.new()
-		car.add_child(beam)
-		beam.position = Vector3(side * 0.64, 0.63, -2.23)
-		beam.rotation_degrees = Vector3(-5, -side * 2.0, 0)
-		beam.light_color = Color("#fff1d5")
-		beam.light_energy = 4.0
-		beam.spot_range = 47.0
-		beam.spot_angle = 27.0
-		beam.spot_angle_attenuation = 1.1
-		beam.spot_attenuation = 0.65
-		beam.shadow_enabled = true
-		headlamps.append(beam)
 		var tail := _box(car, Vector3(side * 0.61, 0.69, 2.075), Vector3(0.29, 0.085, 0.063), "red")
 		tail.rotation.y = side * 0.31
 		_box(car, Vector3(side * 0.93, 0.42, -0.01), Vector3(0.06, 0.11, 1.51), "trim")
@@ -478,6 +462,16 @@ func _make_car() -> void:
 				var bar := _box(wheel, Vector3(side * 0.174, cos(angle) * 0.10, sin(angle) * 0.10), Vector3(0.024, 0.21, 0.041), "steel")
 				bar.rotation.x = angle
 
+	road_headlight = SpotLight3D.new()
+	car.add_child(road_headlight)
+	road_headlight.position = Vector3(0, 0.63, -2.25)
+	road_headlight.rotation_degrees.x = -5.0
+	road_headlight.light_color = Color("#fff1d5")
+	road_headlight.light_energy = 6.0
+	road_headlight.spot_range = 47.0
+	road_headlight.spot_angle = 31.0
+	road_headlight.spot_angle_attenuation = 1.0
+	road_headlight.spot_attenuation = 0.65
 	_set_headlights(headlights_on)
 
 	var windshield := PackedVector3Array([
@@ -536,8 +530,7 @@ func _make_car() -> void:
 func _set_headlights(enabled: bool) -> void:
 	headlights_on = enabled
 	headlight_lenses.emission_enabled = enabled
-	for beam in headlamps:
-		beam.visible = enabled
+	road_headlight.visible = enabled
 
 
 func _shell(parent: Node3D, key: String, sections: Array, bevel: float) -> void:

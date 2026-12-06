@@ -29,6 +29,8 @@ var dialogue_text: Label
 var hint: Label
 var letters := 0.0
 var lights: StandardMaterial3D
+var traffic_models: Array[ArrayMesh] = []
+var traffic_beam: ArrayMesh
 var road_cars: Array[RoadCar] = []
 var customer: RoadCar
 var traffic_timer := 4.0
@@ -45,6 +47,8 @@ func setup(game: Node3D, building: Node3D, ui_root: Control) -> void:
 	lights.albedo_color = Color("#fff0d0")
 	lights.emission = Color("#ffdfb0")
 	lights.emission_enabled = true
+	traffic_models = [_build_traffic_model(false), _build_traffic_model(true)]
+	traffic_beam = _build_traffic_beam()
 	_make_doors()
 	_make_pump()
 	_make_interface(ui_root)
@@ -206,7 +210,7 @@ func interact(camera: Camera3D, player: CharacterBody3D) -> bool:
 
 
 func _focus(camera: Camera3D, player: CharacterBody3D) -> String:
-	if _looking_at(camera, shop.to_global(Vector3(-0.61, 1.42, -4.03)), 2.8):
+	if _looking_at_door(camera):
 		return "door"
 	var inside := shop.to_local(player.global_position)
 	if inside.z > -3.82 and inside.z < 3.87 and absf(inside.x) < 6.36:
@@ -215,6 +219,18 @@ func _focus(camera: Camera3D, player: CharacterBody3D) -> String:
 	if _looking_at(camera, PUMP + Vector3.UP * 1.22, 2.7):
 		return "pump"
 	return ""
+
+
+func _looking_at_door(camera: Camera3D) -> bool:
+	var eye := shop.to_local(camera.global_position)
+	var direction := shop.global_basis.inverse() * -camera.global_basis.z
+	if absf(direction.z) < 0.001:
+		return false
+	var distance := (-4.03 - eye.z) / direction.z
+	if distance <= 0.0 or distance > 2.8:
+		return false
+	var at := eye + direction * distance
+	return absf(at.x + 0.61) < 0.63 and at.y > 0.06 and at.y < 2.15
 
 
 func _looking_at(camera: Camera3D, target: Vector3, reach: float) -> bool:
@@ -231,7 +247,7 @@ func _introduce(camera: Camera3D) -> void:
 	manager.global_position = manager_eyes - Vector3.UP * 1.64
 	var camera_at_floor_height := Vector3(camera.global_position.x, manager.global_position.y, camera.global_position.z)
 	manager.look_at(camera_at_floor_height, Vector3.UP, true)
-	_make_manager_model()
+	_make_manager_model(manager)
 	for part: MeshInstance3D in manager.find_children("*", "MeshInstance3D", true, false):
 		manager_parts.append(part)
 
@@ -246,49 +262,73 @@ func _introduce(camera: Camera3D) -> void:
 	dialogue.show()
 
 
-func _make_manager_model() -> void:
+func _make_manager_model(parent: Node3D) -> void:
 	var oval := SphereMesh.new()
 	oval.radius = 1.0
 	oval.height = 2.0
-	oval.radial_segments = 24
-	oval.rings = 12
-	_manager_oval(manager, oval, Vector3(0, 1.03, 0), Vector3(0.29, 0.33, 0.15), "uniform")
-	_manager_oval(manager, oval, Vector3(0, 1.34, 0), Vector3(0.071, 0.13, 0.076), "skin")
-	world._box(manager, Vector3(-0.12, 1.12, 0.142), Vector3(0.10, 0.035, 0.018), "white")
-
-	var head := Node3D.new()
-	manager.add_child(head)
-	head.position.y = 1.64
-	_manager_oval(head, oval, Vector3(0, 0.035, -0.033), Vector3(0.163, 0.224, 0.142), "skin")
-	_manager_oval(head, oval, Vector3(-0.009, -0.143, 0.013), Vector3(0.126, 0.105, 0.105), "skin")
-	_manager_oval(head, oval, Vector3(0.003, 0.173, -0.056), Vector3(0.166, 0.094, 0.137), "hair")
-
+	oval.radial_segments = 18
+	oval.rings = 9
+	_manager_oval(parent, oval, Vector3(0, 1.00, 0), Vector3(0.27, 0.34, 0.138), "uniform")
+	_manager_oval(parent, oval, Vector3(0, 1.37, -0.024), Vector3(0.072, 0.16, 0.075), "skin")
+	world._box(parent, Vector3(-0.115, 1.12, 0.13), Vector3(0.085, 0.031, 0.010), "white")
 	for side in [-1.0, 1.0]:
-		_manager_oval(manager, oval, Vector3(side * 0.13, 0.36, 0), Vector3(0.106, 0.40, 0.105), "trim")
-		var arm := _manager_oval(manager, oval, Vector3(side * 0.31, 0.98, 0), Vector3(0.086, 0.27, 0.094), "uniform")
-		arm.rotation.z = side * 0.12
-		_manager_oval(manager, oval, Vector3(side * 0.35, 0.72, 0.02), Vector3(0.055, 0.097, 0.044), "skin")
+		_manager_oval(parent, oval, Vector3(side * 0.124, 0.36, 0), Vector3(0.105, 0.39, 0.105), "trim")
+		var arm := _manager_oval(parent, oval, Vector3(side * 0.274, 1.04, 0), Vector3(0.089, 0.25, 0.090), "uniform")
+		arm.rotation.z = -side * 0.15
+		_manager_oval(parent, oval, Vector3(side * 0.308, 0.79, 0.02), Vector3(0.054, 0.14, 0.055), "skin")
+		_manager_oval(parent, oval, Vector3(side * 0.332, 0.64, 0.024), Vector3(0.044, 0.083, 0.029), "skin")
+		var collar: MeshInstance3D = world._box(parent, Vector3(side * 0.045, 1.275, 0.088), Vector3(0.068, 0.090, 0.022), "trim")
+		collar.rotation.z = -side * 0.36
 
-		_manager_oval(head, oval, Vector3(side * 0.157, -0.035, -0.028), Vector3(0.032, 0.059, 0.044), "skin")
-		_manager_oval(head, oval, Vector3(side * 0.096, -0.076, 0.074), Vector3(0.064, 0.055, 0.052), "skin")
-		var eye := Vector3(side * 0.072, side * 0.009, 0.106)
-		_manager_oval(head, oval, eye, Vector3(0.057, 0.039, 0.033), "skin_shadow")
-		_manager_oval(head, oval, eye + Vector3(0, 0, 0.024), Vector3(0.043, 0.021 + side * 0.003, 0.022), "sclera")
-		_manager_oval(head, oval, eye + Vector3(-side * 0.008, 0, 0.043), Vector3(0.014, 0.016, 0.005), "iris")
-		_manager_oval(head, oval, eye + Vector3(-side * 0.008, 0, 0.047), Vector3(0.006, 0.009, 0.003), "tire")
-		_manager_oval(head, oval, eye + Vector3(-side * 0.008 - 0.003, 0.005, 0.050), Vector3(0.0028, 0.0028, 0.0025), "sclera")
-		var brow := _manager_oval(head, oval, eye + Vector3(0, 0.045, 0.008), Vector3(0.050, 0.009, 0.012), "hair")
-		brow.rotation.z = side * 0.19
+	var material := ShaderMaterial.new()
+	material.shader = preload("res://assets/manager_face.gdshader")
+	material.set_shader_parameter("face_texture", preload("res://assets/manager_face.png"))
+	world._instance(parent, _manager_head_mesh(), material).position.y = 1.64
 
-	_manager_oval(head, oval, Vector3(0.001, -0.032, 0.113), Vector3(0.027, 0.064, 0.042), "skin")
-	_manager_oval(head, oval, Vector3(0.004, -0.063, 0.153), Vector3(0.035, 0.026, 0.039), "skin")
-	var mouth := _manager_oval(head, oval, Vector3(0.011, -0.129, 0.118), Vector3(0.077, 0.022, 0.023), "lip")
-	mouth.rotation.z = 0.09
-	var smile := _manager_oval(head, oval, Vector3(0.014, -0.128, 0.139), Vector3(0.063, 0.010, 0.006), "skin_shadow")
-	smile.rotation.z = 0.09
-	for tooth in range(6):
-		var x := (tooth - 2.5) * 0.014
-		world._box(head, Vector3(0.015 + x, -0.126 + x * 0.09, 0.145), Vector3(0.012, 0.008, 0.006), "sclera")
+
+func _manager_head_mesh() -> ArrayMesh:
+	# Each profile ring describes height, half width, front depth and back depth.
+	var profile: Array[Vector4] = [
+		Vector4(0.220, 0.0, 0.0, 0.0), Vector4(0.200, 0.083, 0.064, 0.080),
+		Vector4(0.164, 0.117, 0.093, 0.113), Vector4(0.112, 0.140, 0.109, 0.122),
+		Vector4(0.060, 0.144, 0.115, 0.124), Vector4(0.010, 0.150, 0.107, 0.128),
+		Vector4(-0.044, 0.156, 0.112, 0.124), Vector4(-0.095, 0.146, 0.111, 0.113),
+		Vector4(-0.148, 0.133, 0.102, 0.094), Vector4(-0.186, 0.112, 0.080, 0.074),
+		Vector4(-0.212, 0.075, 0.045, 0.054), Vector4(-0.222, 0.0, 0.0, 0.0)
+	]
+	var surface := SurfaceTool.new()
+	surface.begin(Mesh.PRIMITIVE_TRIANGLES)
+	const SIDES := 48
+	for row in range(profile.size() - 1):
+		for slice in range(3):
+			var upper := profile[row].lerp(profile[row + 1], slice / 3.0)
+			var lower := profile[row].lerp(profile[row + 1], (slice + 1) / 3.0)
+			for i in SIDES:
+				var angle := TAU * i / SIDES
+				var next := TAU * (i + 1) / SIDES
+				_head_vertex(surface, upper, angle)
+				_head_vertex(surface, upper, next)
+				_head_vertex(surface, lower, next)
+				_head_vertex(surface, upper, angle)
+				_head_vertex(surface, lower, next)
+				_head_vertex(surface, lower, angle)
+	surface.generate_normals()
+	surface.index()
+	return surface.commit()
+
+
+func _head_vertex(surface: SurfaceTool, ring: Vector4, angle: float) -> void:
+	var front := cos(angle)
+	var x := ring.y * sin(angle)
+	var y := ring.x
+	var depth := (ring.z if front > 0.0 else ring.w) * signf(front) * pow(absf(front), 0.65)
+	if front > 0.0:
+		var nose := 0.039 * exp(-pow(x / 0.025, 2.0) - pow((y + 0.054) / 0.052, 2.0))
+		var sockets := 0.009 * exp(-pow((absf(x) - 0.053) / 0.030, 2.0) - pow(y / 0.027, 2.0))
+		depth += (nose - sockets) * front
+	surface.set_uv(Vector2(0.50 + x / 0.45, 0.493 - y / 0.47))
+	surface.set_uv2(Vector2(smoothstep(0.10, 0.61, front), 0))
+	surface.add_vertex(Vector3(x, y, depth))
 
 
 func _manager_oval(parent: Node3D, mesh: SphereMesh, at: Vector3, size: Vector3, key: String) -> MeshInstance3D:
@@ -450,8 +490,7 @@ func _spawn_road_car(x: float, direction: float, for_fuel: bool) -> RoadCar:
 	vehicle.stopping_for_fuel = for_fuel
 	vehicle.position = Vector3(x, 0.04, _lane_z(vehicle, x))
 	vehicle.rotation.y = -direction * PI / 2.0
-	var pickup: bool = world.rng.randf() < 0.5
-	_make_road_car_model(vehicle, pickup)
+	_add_traffic_visuals(vehicle, world.rng.randi_range(0, traffic_models.size() - 1))
 	var collider := CollisionShape3D.new()
 	var shape := BoxShape3D.new()
 	shape.size = Vector3(1.78, 1.28, 4.12)
@@ -462,7 +501,37 @@ func _spawn_road_car(x: float, direction: float, for_fuel: bool) -> RoadCar:
 	return vehicle
 
 
-func _make_road_car_model(vehicle: RoadCar, pickup: bool) -> void:
+func make_loading_preview() -> Node3D:
+	var preview := Node3D.new()
+	add_child(preview)
+	for direction in [-1.0, 1.0]:
+		for i in range(3):
+			var x: float = 9.0 + direction * Vector3(6, 15, 28)[i]
+			var vehicle := Node3D.new()
+			preview.add_child(vehicle)
+			vehicle.position = Vector3(x, 0.04, world._road_z(x) - direction * 1.26)
+			vehicle.rotation.y = direction * PI / 2.0
+			_add_traffic_visuals(vehicle, i % traffic_models.size())
+	var closeup := Node3D.new()
+	preview.add_child(closeup)
+	closeup.position = Vector3(11.5, 0.0, 22.0)
+	closeup.rotation.y = -PI / 2.0
+	_make_manager_model(closeup)
+	return preview
+
+
+func _add_traffic_visuals(parent: Node3D, model_index: int) -> void:
+	var model := MeshInstance3D.new()
+	model.mesh = traffic_models[model_index]
+	parent.add_child(model)
+	var beam := MeshInstance3D.new()
+	beam.mesh = traffic_beam
+	beam.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	parent.add_child(beam)
+
+
+func _build_traffic_model(pickup: bool) -> ArrayMesh:
+	var vehicle := Node3D.new()
 	var paint := "pickup" if pickup else "sedan"
 	world._shell(vehicle, paint, [
 		[-2.05, 0.80, 0.36, 0.72], [-1.76, 0.88, 0.32, 0.83],
@@ -489,11 +558,36 @@ func _make_road_car_model(vehicle: RoadCar, pickup: bool) -> void:
 		lamp.material_override = lights
 		world._box(vehicle, Vector3(side * 0.61, 0.67, 2.134), Vector3(0.24, 0.12, 0.035), "red")
 	world._box(vehicle, Vector3(0, 0.45, -2.04), Vector3(1.59, 0.12, 0.15), "steel")
-	var beam := SpotLight3D.new()
-	vehicle.add_child(beam)
-	beam.position = Vector3(0, 0.65, -2.20)
-	beam.rotation_degrees.x = -7
-	beam.light_color = Color("#ffe7c4")
-	beam.light_energy = 1.4
-	beam.spot_range = 25.0
-	beam.spot_angle = 26.0
+	# Each material becomes one surface, shared by all cars of this model.
+	var surfaces: Dictionary[Material, SurfaceTool] = {}
+	for part: MeshInstance3D in vehicle.get_children():
+		var material := part.material_override
+		if not surfaces.has(material):
+			surfaces[material] = SurfaceTool.new()
+		var surface := surfaces[material]
+		surface.append_from(part.mesh, 0, part.transform)
+	var result := ArrayMesh.new()
+	for material in surfaces:
+		var surface := surfaces[material]
+		surface.set_material(material)
+		surface.commit(result)
+	vehicle.free()
+	return result
+
+
+func _build_traffic_beam() -> ArrayMesh:
+	var material := ShaderMaterial.new()
+	material.shader = preload("res://assets/traffic_headlight.gdshader")
+	var surface := SurfaceTool.new()
+	surface.begin(Mesh.PRIMITIVE_TRIANGLES)
+	surface.set_material(material)
+	var corners := PackedVector3Array([
+		Vector3(-3.2, 0.012, -2.20), Vector3(3.2, 0.012, -2.20),
+		Vector3(-3.2, 0.012, -25.0), Vector3(3.2, 0.012, -25.0)
+	])
+	var uv := PackedVector2Array([Vector2.ZERO, Vector2.RIGHT, Vector2.DOWN, Vector2.ONE])
+	for index in [0, 2, 1, 2, 3, 1]:
+		surface.set_uv(uv[index])
+		surface.set_normal(Vector3.UP)
+		surface.add_vertex(corners[index])
+	return surface.commit()
