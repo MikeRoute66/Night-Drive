@@ -11,16 +11,17 @@ Open `project.godot` in Godot 4.5.1 and press F6 with `main.tscn` open, or press
 | WASD or arrow keys | Walk | Accelerate, reverse, and steer |
 | Mouse | Look | |
 | Shift | Run | |
-| E | Interact with doors or the pump, or enter the coupe | Exit at low speed |
+| E | Interact with doors or travelers, or enter the coupe | Exit at low speed |
 | B | | Brake |
 | H | | Toggle headlights |
-| Space | Toggle Stalin-sort pixels | Toggle Stalin-sort pixels |
 | R | | Reset the coupe to the shop |
 | Esc | Release the mouse | Release the mouse |
 
-Driving uses a cockpit camera. The road extends in both directions with stretches of straight pavement between bends. Forest chunks load around you and are discarded out of range. Returning to a discarded chunk generates fresh tree placements. The pixel effect scans each full row from left to right and turns pixels black when they are dimmer than an earlier foreground pixel in the row. Sky pixels stay visible and never affect the sort.
+Driving uses a cockpit camera. The road extends in both directions with stretches of straight pavement between bends. Forest chunks load around you and are discarded out of range. Returning to a discarded chunk generates fresh tree placements. The view always uses the pixel effect. It scans each full row from left to right and turns pixels black when they are dimmer than an earlier foreground pixel in the row. Sky pixels stay visible and never affect the sort.
 
-Open the shop's person door to meet the manager. Click to advance each conversation page and click again at the end to resume walking. Use the button just inside the shop to raise or lower the garage door. Sedans and pickups pass through in both directions, and customers occasionally pull up to the fuel pump. Talk to a customer to hear their order. Press E at the pump to pick up the nozzle, then press E while looking at the car's fuel port to insert it. The meter stops at the amount requested. Remove the nozzle and return it to the pump so the customer can leave.
+Open the shop's person door to meet the supervisor. Click through the briefing. After the last click, the supervisor remains until you look fully away. The coupe is parked in the garage. Use the inside button to open the garage door.
+
+Speak to travelers at the checkpoint and then press E near the traveler again to inspect their records. A current D12 permit must match the vehicle plate. The cargo must match the manifest and consist of food, clothing, or hand tools. Review both tabs before choosing **Admit** or **Turn back**. The barrier only opens for cleared vehicles.
 
 ## GitHub Pages
 

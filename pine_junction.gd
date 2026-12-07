@@ -6,8 +6,8 @@ const BEND_INTERVAL := 144.0
 const ROAD_CENTER := 20.0
 const PLAYER_HEIGHT := 1.75
 const ROAD_HALF_WIDTH := 3.8
-const PARK := Vector3(6, 0, 25.6)
-const CAR_YAW := -PI / 2.0
+const PARK := Vector3(-0.47, 0, 33.0)
+const CAR_YAW := 0.0
 
 var rng := RandomNumberGenerator.new()
 var materials: Dictionary = {}
@@ -21,7 +21,7 @@ var needle_mesh: ArrayMesh
 var rock_mesh: SphereMesh
 var player: CharacterBody3D
 var car: CharacterBody3D
-var station := preload("res://service_station.gd").new()
+var checkpoint := preload("res://border_checkpoint.gd").new()
 @export var sky_camera: Camera3D
 
 var camera: Camera3D
@@ -289,8 +289,8 @@ func _make_shop() -> void:
 	_box(self, Vector3(16, 1.15, 25.5), Vector3(0.16, 2.3, 0.16), "bark", true)
 	_box(self, Vector3(16, 2.11, 25.5), Vector3(2.7, 0.73, 0.17), "trim")
 	_sign(self, "AUTO REPAIR", Vector3(16, 2.12, 25.4), PI, 0.009, 34)
-	add_child(station)
-	station.setup(self, shop, get_node("../../.."))
+	add_child(checkpoint)
+	checkpoint.setup(self, shop, get_node("../../.."))
 
 
 func _sign(parent: Node3D, words: String, at: Vector3, angle: float, pixel: float, font_size: int) -> void:
@@ -601,14 +601,15 @@ func _make_player() -> void:
 
 func _input(event: InputEvent) -> void:
 	if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
-		if station.in_conversation():
-			station.advance_conversation()
+		if checkpoint.accepts_dialogue_click():
+			checkpoint.advance_conversation()
 			get_viewport().set_input_as_handled()
 
 
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
-		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+		if not checkpoint.in_conversation():
+			Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 	elif event is InputEventMouseMotion and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED and not driving:
 		yaw -= event.relative.x * 0.0024
 		pitch = clampf(pitch - event.relative.y * 0.0024, -1.42, 1.42)
@@ -617,7 +618,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			KEY_ESCAPE:
 				Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 			KEY_E:
-				if driving or not station.interact(camera, player):
+				if driving or not checkpoint.interact(camera, player):
 					_toggle_car()
 			KEY_H:
 				if driving:
@@ -675,7 +676,7 @@ func _physics_process(delta: float) -> void:
 	var steering := _axis(KEY_D, KEY_RIGHT, KEY_A, KEY_LEFT)
 	if driving:
 		_drive(delta, throttle, steering)
-	elif station.in_conversation():
+	elif checkpoint.in_conversation():
 		player.velocity = Vector3.ZERO
 	else:
 		var direction := Vector3(steering, 0.0, -throttle).limit_length().rotated(Vector3.UP, yaw)
@@ -686,7 +687,7 @@ func _physics_process(delta: float) -> void:
 		player.move_and_slide()
 	_stream_landscape(car.position if driving else player.position)
 	_update_camera(delta)
-	station.tick(delta, camera, player, driving)
+	checkpoint.tick(delta, camera, player, driving)
 
 
 func _drive(delta: float, throttle: float, steering: float) -> void:

@@ -3,34 +3,34 @@ extends Node3D
 class RoadCar extends CharacterBody3D:
 	var direction := 1.0
 	var pace := 12.0
-	var stopping_for_fuel := false
-	var at_pump := false
+	var checkpoint_visit := false
+	var at_checkpoint := false
 	var departing := false
+	var turned_back := false
 
 const BAY_X := 11.4
-const PUMP := Vector3(11.5, 0.0, 27.0)
-const GALLONS_PER_SECOND := 2.0
-const FUEL_PORT := Vector3(0.91, 0.67, 1.12)
-const NOZZLE_DOCK := PUMP + Vector3(0.53, 0.94, 0.0)
-const HOSE_START := PUMP + Vector3(0.41, 0.91, 0.0)
+const GATE_X := 16.8
+const DISTRICT := "D12"
+const LEGAL_CARGO := ["FLOUR", "BLANKETS", "HAND TOOLS"]
+const CONTRABAND := ["UNREGISTERED RADIO", "UNMARKED MEDICINE", "RESTRICTED FILM"]
+const CHECKPOINT := Vector3(11.5, 0.0, 27.0)
 const MANAGER_EYE_HEIGHT := 1.64
 const MANAGER_MODEL_HEIGHT := MANAGER_EYE_HEIGHT + 0.22
 const INTRO: Array[String] = [
-	"Evening. I'm the manager.",
-	"Talk to each customer to find out how much gas they want.",
-	"Grab the nozzle with E. Press E again at the car's fuel port to plug it in.",
-	"Once you're done, remove the nozzle and return it to the pump. That's your shift."
+	"Eyes front, comrade. District Border Office 12. You are on inspection duty.",
+	"Require a current D12 permit with the same plate as the vehicle. Check the manifest against the cargo.",
+	"Only food, clothing, or hand tools may cross. Turn back anyone whose papers or cargo fail inspection.",
+	"Admit a traveler only after both checks. The barrier lifts once the driver is back in the car.",
+	"An inspection is a public duty, comrade. The district keeps nothing off the books."
 ]
 
 const UNSETTLING_LINES := [
-	"I passed this pump twice without turning around.",
+	"The District says this road has one depot. I stopped here twice without turning around.",
 	"If someone in my back seat waves, please don't wave back.",
 	"My headlights keep lighting up a road that isn't there.",
-	"The radio said you'd be here. It hasn't had a battery in years.",
+	"The district broadcast announced my inspection before I arrived.",
 	"If I come back in a minute, ask me whether this is the first time."
 ]
-
-enum NozzleState { DOCKED, HELD, CONNECTED }
 
 var world: Node3D
 var shop: Node3D
@@ -43,12 +43,26 @@ var garage_open := false
 var garage_lift := 0.0
 var introduced := false
 var manager: Node3D
+var manager_parts: Array[MeshInstance3D] = []
 var dialogue: PanelContainer
 var dialogue_text: Label
 var dialogue_action: Label
 var dialogue_speaker: Label
 var dialogue_lines: Array[String] = []
 var dialogue_page := 0
+var checking_inspection := false
+var inspection_choices: HBoxContainer
+var checkpoint_gate: Node3D
+var papers_seen := false
+var cargo_seen := false
+var reading_cargo := false
+var vehicle_plate := ""
+var permit_plate := ""
+var permit_district := ""
+var permit_state := ""
+var declared_cargo := ""
+var actual_cargo := ""
+var restore_pointer_capture := false
 var hint: Label
 var letters := 0.0
 var lights: StandardMaterial3D
@@ -60,9 +74,7 @@ var customer: RoadCar
 var traffic_timer := 4.0
 var customer_timer := 3.0
 var notice_timer := 0.0
-var fuel := 0.0
-var requested_gallons := 0
-var order_taken := false
+var notice := ""
 var customer_person: Node3D
 var customer_legs: Array[MeshInstance3D] = []
 var customer_path: PackedVector3Array
@@ -73,9 +85,7 @@ var customer_returning := false
 var customer_number := 0
 var unsettling_slot := 0
 var customer_line := ""
-var nozzle: Node3D
-var nozzle_state := NozzleState.DOCKED
-var hose_segments: Array[MeshInstance3D] = []
+var traveler_greeted := false
 
 
 func setup(game: Node3D, building: Node3D, ui_root: Control) -> void:
@@ -88,7 +98,7 @@ func setup(game: Node3D, building: Node3D, ui_root: Control) -> void:
 	traffic_models = [_build_traffic_model(false), _build_traffic_model(true)]
 	traffic_beam = _build_traffic_beam()
 	_make_doors()
-	_make_pump()
+	_make_checkpoint()
 	_make_interface(ui_root)
 
 
@@ -112,63 +122,43 @@ func _make_doors() -> void:
 	world._sign(shop, "BAY", Vector3(0.94, 1.61, -3.70), 0, 0.003, 24)
 
 
-func _make_pump() -> void:
-	var pump := Node3D.new()
-	add_child(pump)
-	pump.position = PUMP
-	world._box(pump, Vector3(0, 0.06, 0), Vector3(1.30, 0.12, 0.96), "concrete")
-	world._box(pump, Vector3(0, 0.85, 0), Vector3(0.74, 1.52, 0.48), "tool", true)
-	world._box(pump, Vector3(0, 1.51, 0), Vector3(0.84, 0.19, 0.55), "white")
-	world._box(pump, Vector3(0, 1.20, -0.245), Vector3(0.50, 0.34, 0.04), "trim")
-	world._box(pump, Vector3(0, 1.26, -0.275), Vector3(0.36, 0.11, 0.02), "light").material_override = lights
-	world._sign(pump, "FUEL", Vector3(0, 1.51, -0.29), PI, 0.004, 26)
-	_make_canopy(pump)
-	_make_nozzle()
-
-
-func _make_nozzle() -> void:
-	nozzle = Node3D.new()
-	add_child(nozzle)
-	world._box(nozzle, Vector3(0, 0, 0.035), Vector3(0.095, 0.10, 0.155), "tool")
-	world._box(nozzle, Vector3(0, -0.071, 0.064), Vector3(0.06, 0.060, 0.055), "trim")
-	var spout: MeshInstance3D = world._cylinder(nozzle, Vector3(0, 0.01, -0.101), 0.016, 0.15, "steel")
-	spout.rotation.x = PI / 2.0
-
-	var segment_mesh := CylinderMesh.new()
-	segment_mesh.top_radius = 1.0
-	segment_mesh.bottom_radius = 1.0
-	segment_mesh.height = 1.0
-	segment_mesh.radial_segments = 6
-	segment_mesh.rings = 0
-	for i in range(10):
-		var segment: MeshInstance3D = world._instance(self, segment_mesh, world.materials["tire"])
-		hose_segments.append(segment)
-	_dock_nozzle()
-
-
-
-func _make_canopy(pump: Node3D) -> void:
-	var roof := Node3D.new()
-	pump.add_child(roof)
-	roof.position.z = -1.2
-	world._box(roof, Vector3(0, 3.69, 0), Vector3(7.2, 0.29, 6.2), "roof", true)
-	world._box(roof, Vector3(0, 3.54, 0), Vector3(7.08, 0.08, 6.04), "white")
+func _make_checkpoint() -> void:
+	var shelter := Node3D.new()
+	add_child(shelter)
+	shelter.position = CHECKPOINT + Vector3(0, 0, -1.75)
+	world._box(shelter, Vector3(0, 3.66, 0), Vector3(7.3, 0.30, 5.8), "roof", true)
+	world._box(shelter, Vector3(0, 3.49, 0), Vector3(7.10, 0.06, 5.6), "concrete")
 	for side in [-1.0, 1.0]:
-		world._box(roof, Vector3(0, 3.71, side * 3.10), Vector3(7.27, 0.32, 0.08), "trim")
-		world._box(roof, Vector3(0, 3.72, side * 3.15), Vector3(7.22, 0.075, 0.028), "tool")
-		world._box(roof, Vector3(side * 3.59, 3.71, 0), Vector3(0.08, 0.32, 6.22), "trim")
-
-		var post := Vector3(side * 2.76, 0, 2.22)
-		world._box(roof, post + Vector3.UP * 1.78, Vector3(0.23, 3.56, 0.23), "steel", true)
-		world._box(roof, post + Vector3.UP * 0.25, Vector3(0.40, 0.50, 0.40), "concrete", true)
-		var housing: MeshInstance3D = world._box(roof, Vector3(side * 1.80, 3.47, -0.36), Vector3(0.55, 0.08, 0.36), "light")
+		world._box(shelter, Vector3(side * 3.46, 1.73, 2.62), Vector3(0.25, 3.46, 0.25), "steel", true)
+		var housing: MeshInstance3D = world._box(shelter, Vector3(side * 1.75, 3.42, -0.40), Vector3(0.60, 0.08, 0.41), "light")
 		housing.material_override = lights
 		var lamp := OmniLight3D.new()
-		roof.add_child(lamp)
-		lamp.position = Vector3(side * 1.80, 3.39, -0.36)
+		shelter.add_child(lamp)
+		lamp.position = Vector3(side * 1.75, 3.35, -0.40)
 		lamp.light_color = Color("#ffe7c4")
-		lamp.light_energy = 1.05
-		lamp.omni_range = 6.6
+		lamp.light_energy = 1.0
+		lamp.omni_range = 7.0
+	world._box(shelter, Vector3(0, 3.62, -2.93), Vector3(7.3, 0.38, 0.09), "trim")
+	world._sign(shelter, "DISTRICT 12 / INSPECTION", Vector3(0, 3.62, -2.99), PI, 0.006, 27)
+	var booth := Vector3(12.2, 0, 28.85)
+	world._box(self, booth + Vector3.UP * 1.11, Vector3(2.15, 2.22, 1.55), "siding", true)
+	world._box(self, booth + Vector3(0, 1.60, -0.79), Vector3(1.62, 0.53, 0.06), "glass")
+	world._box(self, booth + Vector3(0, 1.29, -0.83), Vector3(1.78, 0.10, 0.24), "trim")
+	world._box(self, booth + Vector3.UP * 2.25, Vector3(2.31, 0.15, 1.72), "roof")
+
+	var post := Vector3(GATE_X, 0, 26.35)
+	world._box(self, post + Vector3.UP * 0.51, Vector3(0.28, 1.02, 0.32), "steel", true)
+	world._box(self, post + Vector3.UP * 0.11, Vector3(0.57, 0.22, 0.55), "concrete")
+	checkpoint_gate = Node3D.new()
+	add_child(checkpoint_gate)
+	checkpoint_gate.position = post + Vector3.UP * 1.02
+	world._box(checkpoint_gate, Vector3(0, 0, -2.13), Vector3(0.14, 0.17, 4.27), "white", true)
+	for i in range(6):
+		world._box(checkpoint_gate, Vector3(-0.005, 0, -0.36 - i * 0.68), Vector3(0.15, 0.174, 0.31), "red")
+	var sign_post := Vector3(18.0, 0, 27.0)
+	world._box(self, sign_post + Vector3.UP * 1.2, Vector3(0.12, 2.4, 0.12), "steel", true)
+	world._box(self, sign_post + Vector3.UP * 2.10, Vector3(0.11, 0.65, 1.9), "trim")
+	world._sign(self, "D12  BORDER", sign_post + Vector3(-0.07, 2.1, 0), -PI / 2.0, 0.006, 24)
 
 
 func _make_interface(ui_root: Control) -> void:
@@ -236,6 +226,16 @@ func _make_interface(ui_root: Control) -> void:
 	dialogue_text.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	dialogue_text.add_theme_constant_override("line_spacing", 8)
 	conversation.add_child(dialogue_text)
+	inspection_choices = HBoxContainer.new()
+	inspection_choices.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	inspection_choices.add_theme_constant_override("separation", 18)
+	conversation.add_child(inspection_choices)
+	_add_form_choice(inspection_choices, "PAPERS", _inspect_papers)
+	_add_form_choice(inspection_choices, "CARGO", _inspect_cargo)
+	_add_form_choice(inspection_choices, "ADMIT", _judge_entry.bind(true))
+	_add_form_choice(inspection_choices, "TURN BACK", _judge_entry.bind(false))
+	inspection_choices.hide()
+
 
 	var prompt := PanelContainer.new()
 	canvas.add_child(prompt)
@@ -252,8 +252,29 @@ func _make_interface(ui_root: Control) -> void:
 	prompt.hide()
 
 
+func _add_form_choice(row: HBoxContainer, label: String, action: Callable) -> void:
+	var button := Button.new()
+	button.text = label
+	button.focus_mode = Control.FOCUS_NONE
+	button.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	button.add_theme_font_size_override("font_size", 8)
+	button.add_theme_color_override("font_color", Color.WHITE)
+	button.add_theme_color_override("font_hover_color", Color.WHITE)
+	button.add_theme_stylebox_override("normal", StyleBoxEmpty.new())
+	var hover := StyleBoxFlat.new()
+	hover.bg_color = Color("#313131")
+	button.add_theme_stylebox_override("hover", hover)
+	button.add_theme_stylebox_override("pressed", hover)
+	button.pressed.connect(action)
+	row.add_child(button)
+
+
 func in_conversation() -> bool:
 	return is_instance_valid(dialogue) and dialogue.visible
+
+
+func accepts_dialogue_click() -> bool:
+	return in_conversation() and not checking_inspection
 
 
 func advance_conversation() -> void:
@@ -264,13 +285,11 @@ func advance_conversation() -> void:
 	elif dialogue_page + 1 < dialogue_lines.size():
 		_show_dialogue_page(dialogue_page + 1)
 	else:
-		if is_instance_valid(manager):
-			manager.queue_free()
-			manager = null
 		dialogue.hide()
 
 
 func _start_dialogue(speaker: String, lines: Array[String]) -> void:
+	inspection_choices.hide()
 	dialogue_speaker.text = speaker
 	dialogue_lines = lines
 	_show_dialogue_page(0)
@@ -297,14 +316,10 @@ func interact(camera: Camera3D, player: CharacterBody3D) -> bool:
 		"garage":
 			garage_open = not garage_open
 		"customer":
-			_take_customer_order(player)
-		"pump":
-			if nozzle_state == NozzleState.HELD:
-				_return_nozzle()
-			elif nozzle_state == NozzleState.DOCKED and order_taken and customer_ready:
-				nozzle_state = NozzleState.HELD
-		"fuel_port":
-			nozzle_state = NozzleState.CONNECTED if nozzle_state == NozzleState.HELD else NozzleState.HELD
+			if traveler_greeted:
+				_open_inspection()
+			else:
+				_greet_traveler(player)
 		_:
 			return false
 	return true
@@ -317,14 +332,8 @@ func _focus(camera: Camera3D, player: CharacterBody3D) -> String:
 	if inside.z > -3.82 and inside.z < 3.87 and absf(inside.x) < 6.36:
 		if _looking_at(camera, garage_switch.global_position, 2.4):
 			return "garage"
-	if nozzle_state != NozzleState.DOCKED and is_instance_valid(customer) and customer.at_pump:
-		if _looking_at(camera, customer.to_global(FUEL_PORT), 1.8):
-			return "fuel_port"
-	if customer_ready and nozzle_state == NozzleState.DOCKED:
-		if _looking_at(camera, customer_person.global_position + Vector3.UP * 1.48, 2.6):
-			return "customer"
-	if _looking_at(camera, PUMP + Vector3.UP * 1.22, 2.7):
-		return "pump"
+	if customer_ready and _looking_at(camera, customer_person.global_position + Vector3.UP * 1.48, 2.6):
+		return "customer"
 	return ""
 
 
@@ -351,11 +360,16 @@ func _introduce(camera: Camera3D, player: CharacterBody3D) -> void:
 	add_child(manager)
 	var ahead := -camera.global_basis.z
 	ahead.y = 0
-	manager.global_position = player.global_position + ahead.normalized() * 0.49
+	manager.global_position = player.global_position + ahead.normalized() * 0.29
 	var camera_at_floor_height := Vector3(camera.global_position.x, manager.global_position.y, camera.global_position.z)
 	manager.look_at(camera_at_floor_height, Vector3.UP, true)
 	manager.scale = Vector3.ONE * (world.PLAYER_HEIGHT / MANAGER_MODEL_HEIGHT)
 	_make_person_model(manager, preload("res://assets/manager_face.png"), "uniform")
+	for part: MeshInstance3D in manager.find_children("*", "MeshInstance3D", true, false):
+		manager_parts.append(part)
+	var eye_y := manager.global_position.y + MANAGER_EYE_HEIGHT * manager.scale.y
+	world.pitch = atan2(eye_y - camera.global_position.y, 0.29)
+	world._update_camera(0.0)
 
 	var face_light := OmniLight3D.new()
 	manager.add_child(face_light)
@@ -363,7 +377,7 @@ func _introduce(camera: Camera3D, player: CharacterBody3D) -> void:
 	face_light.light_color = Color("#e8dcc6")
 	face_light.light_energy = 0.36
 	face_light.omni_range = 1.45
-	_start_dialogue("MANAGER", INTRO)
+	_start_dialogue("DEPOT SUPERVISOR", INTRO)
 
 
 func _make_person_model(parent: Node3D, face: Texture2D, clothes: String) -> Array[MeshInstance3D]:
@@ -446,16 +460,42 @@ func _manager_oval(parent: Node3D, mesh: SphereMesh, at: Vector3, size: Vector3,
 
 
 func tick(delta: float, camera: Camera3D, player: CharacterBody3D, driving: bool) -> void:
+	notice_timer = maxf(0.0, notice_timer - delta)
 	person_door.rotation.y = move_toward(person_door.rotation.y, -PI * 0.55 if door_open else 0.0, delta * 4.0)
 	_update_garage(delta, player, driving)
 	var at: Vector3 = world.car.position if driving else player.position
 	_update_traffic(delta, at)
 	_update_customer_person(delta)
-	_update_fuel(delta, camera, player.position, driving)
-	if in_conversation():
+	var gate_open := is_instance_valid(customer) and customer.departing and not customer.turned_back and customer.position.x < GATE_X + 6.0
+	checkpoint_gate.rotation.x = move_toward(checkpoint_gate.rotation.x, PI * 0.48 if gate_open else 0.0, delta * 3.0)
+	if accepts_dialogue_click():
 		letters = minf(letters + delta * 74.0, dialogue_text.text.length())
 		dialogue_text.visible_characters = floori(letters)
+	if not in_conversation() and is_instance_valid(manager) and not _manager_in_view(camera):
+		manager.queue_free()
+		manager = null
+		manager_parts.clear()
 	_update_prompt(camera, player, driving)
+
+
+func _manager_in_view(camera: Camera3D) -> bool:
+	var frustum := camera.get_frustum()
+	for piece in manager_parts:
+		var bounds := piece.get_aabb()
+		var pose := piece.global_transform
+		var center := pose * bounds.get_center()
+		var half := bounds.size * 0.5
+		var outside := false
+		for plane in frustum:
+			var extent := absf(plane.normal.dot(pose.basis.x)) * half.x
+			extent += absf(plane.normal.dot(pose.basis.y)) * half.y
+			extent += absf(plane.normal.dot(pose.basis.z)) * half.z
+			if plane.distance_to(center) > extent:
+				outside = true
+				break
+		if not outside:
+			return true
+	return false
 
 
 func _update_garage(delta: float, player: CharacterBody3D, driving: bool) -> void:
@@ -482,95 +522,119 @@ func _update_garage(delta: float, player: CharacterBody3D, driving: bool) -> voi
 	garage_collider.set_deferred("disabled", height <= 0.01)
 
 
-func _update_fuel(delta: float, camera: Camera3D, at: Vector3, driving: bool) -> void:
-	notice_timer = maxf(0.0, notice_timer - delta)
-	match nozzle_state:
-		NozzleState.HELD:
-			if driving or at.distance_to(PUMP) > 5.5:
-				_return_nozzle()
-			else:
-				var grip := Transform3D(Basis.from_euler(Vector3(-0.18, 0.20, -0.28)), Vector3(0.26, -0.24, -0.47))
-				nozzle.global_transform = camera.global_transform * grip
-		NozzleState.CONNECTED:
-			var fitting := Transform3D(Basis(Vector3.UP, PI / 2), FUEL_PORT + Vector3(0.17, 0.0, 0.0))
-			nozzle.global_transform = customer.global_transform * fitting
-			fuel = minf(fuel + delta * GALLONS_PER_SECOND, requested_gallons)
-	if nozzle_state != NozzleState.DOCKED:
-		_update_hose()
-
-
-func _dock_nozzle() -> void:
-	nozzle_state = NozzleState.DOCKED
-	nozzle.global_transform = Transform3D(Basis(Vector3.RIGHT, -1.25), NOZZLE_DOCK)
-	_update_hose()
-
-
-func _return_nozzle() -> void:
-	_dock_nozzle()
-	if is_instance_valid(customer) and customer.at_pump and order_taken and fuel >= requested_gallons:
-		_finish_customer()
-
-
-func _update_hose() -> void:
-	var end := nozzle.to_global(Vector3(0.0, -0.095, 0.088))
-	var sag := 0.66 if nozzle_state == NozzleState.DOCKED else minf(0.68, HOSE_START.distance_to(end) * 0.32)
-	var start := HOSE_START
-	for i in hose_segments.size():
-		var t := float(i + 1) / hose_segments.size()
-		var next := HOSE_START.lerp(end, t)
-		next.y = maxf(next.y - sin(t * PI) * sag, 0.06)
-		var span := next - start
-		var segment := hose_segments[i]
-		segment.visible = span.length_squared() > 0.000001
-		if segment.visible:
-			var orientation := Basis(Quaternion(Vector3.UP, span.normalized())).scaled_local(Vector3(0.021, span.length(), 0.021))
-			segment.global_transform = Transform3D(orientation, (start + next) * 0.5)
-		start = next
-
-
 func _update_prompt(camera: Camera3D, player: CharacterBody3D, driving: bool) -> void:
 	var text := ""
 	if not driving and not in_conversation():
-		var target := _focus(camera, player)
-		match target:
+		match _focus(camera, player):
 			"door": text = "E  Close door" if door_open else "E  Open door"
 			"garage": text = "E  Close garage door" if garage_open else "E  Open garage door"
-			"customer": text = "E  Talk to customer"
-			"pump":
-				if nozzle_state == NozzleState.HELD:
-					text = "E  Return nozzle"
-				elif nozzle_state == NozzleState.DOCKED and is_instance_valid(customer) and customer.at_pump:
-					if customer_ready:
-						text = "E  Pick up nozzle" if order_taken else "Ask the customer how much they want"
-				elif nozzle_state == NozzleState.DOCKED and introduced:
-					text = "Waiting for a car"
-			"fuel_port":
-				text = "E  Insert nozzle" if nozzle_state == NozzleState.HELD else "E  Remove nozzle"
-		if nozzle_state == NozzleState.CONNECTED and player.position.distance_to(PUMP) < 5.0:
-			var meter := "%.1f / %d gal" % [fuel, requested_gallons]
-			if fuel >= requested_gallons:
-				meter += "  Order complete"
-			text = meter if text.is_empty() else text + "   /   " + meter
-		elif notice_timer > 0 and player.position.distance_to(PUMP) < 5.0:
-			text = "Order complete. Vehicle ready."
+			"customer":
+				text = "E  Inspect traveler" if traveler_greeted else "E  Speak with traveler"
+		if text.is_empty() and notice_timer > 0 and player.position.distance_to(CHECKPOINT) < 9.0:
+			text = notice
 	hint.text = text
 	hint.get_parent().visible = not text.is_empty()
+
+
+func _make_inspection_record() -> void:
+	vehicle_plate = "D12-%03d" % world.rng.randi_range(100, 990)
+	permit_plate = vehicle_plate
+	permit_district = DISTRICT
+	permit_state = "CURRENT"
+	declared_cargo = LEGAL_CARGO[world.rng.randi_range(0, LEGAL_CARGO.size() - 1)]
+	actual_cargo = declared_cargo
+	match world.rng.randi_range(0, 10):
+		0: permit_state = "EXPIRED"
+		1: permit_district = "D09"
+		2: permit_plate = "D12-%03d" % (int(vehicle_plate.substr(4)) + 1)
+		3: actual_cargo = CONTRABAND[world.rng.randi_range(0, CONTRABAND.size() - 1)]
+		4:
+			var different := (LEGAL_CARGO.find(declared_cargo) + 1) % LEGAL_CARGO.size()
+			actual_cargo = LEGAL_CARGO[different]
+		5: permit_state = "MISSING"
+
+
+func _open_inspection() -> void:
+	checking_inspection = true
+	restore_pointer_capture = Input.mouse_mode == Input.MOUSE_MODE_CAPTURED
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	dialogue_speaker.text = "DISTRICT BORDER OFFICE 12"
+	dialogue_action.text = ""
+	inspection_choices.show()
+	dialogue.show()
+	_inspect_papers()
+
+
+func _inspect_papers() -> void:
+	papers_seen = true
+	reading_cargo = false
+	_show_inspection()
+
+
+func _inspect_cargo() -> void:
+	cargo_seen = true
+	reading_cargo = true
+	_show_inspection()
+
+
+func _show_inspection(note := "") -> void:
+	if reading_cargo:
+		dialogue_text.text = "MANIFEST: %s    IN TRUNK: %s" % [declared_cargo, actual_cargo]
+		dialogue_text.text += "\nMATCH THE MANIFEST. ALLOW FOOD, CLOTHING, OR HAND TOOLS."
+	else:
+		dialogue_text.text = "VEHICLE: %s    PERMIT: %s" % [vehicle_plate, permit_plate]
+		dialogue_text.text += "\nSTAMP: %s    STATUS: %s" % [permit_district, permit_state]
+		dialogue_text.text += "\nREQUIRE A CURRENT D12 PERMIT AND A MATCHING PLATE."
+	if not note.is_empty():
+		dialogue_text.text += "\n" + note
+	dialogue_text.visible_characters = -1
+
+
+func _can_enter() -> bool:
+	return permit_state == "CURRENT" and permit_district == DISTRICT and permit_plate == vehicle_plate and declared_cargo == actual_cargo and actual_cargo in LEGAL_CARGO
+
+
+func _judge_entry(admit: bool) -> void:
+	if not papers_seen or not cargo_seen:
+		_show_inspection("CHECK BOTH PAPERS AND CARGO BEFORE RULING.")
+		return
+	if admit != _can_enter():
+		_show_inspection("RULING CONFLICTS WITH DISTRICT RULES. REVIEW THE RECORD.")
+		return
+	checking_inspection = false
+	inspection_choices.hide()
+	dialogue.hide()
+	if restore_pointer_capture:
+		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+	if admit:
+		_set_notice("ENTRY CLEARED. OPENING BARRIER.")
+	else:
+		customer.turned_back = true
+		_set_notice("ENTRY DENIED. VEHICLE TURNED BACK.")
+	_finish_customer()
+
+
+func _set_notice(message: String) -> void:
+	notice = message
+	notice_timer = 4.0
 
 
 func _update_traffic(delta: float, at: Vector3) -> void:
 	traffic_timer -= delta
 	if traffic_timer <= 0.0 and road_cars.size() < 5:
-		var direction := 1.0 if world.rng.randf() < 0.5 else -1.0
-		if absf(at.z - world._road_z(at.x)) < 95:
+		var direction := signf(at.x)
+		if absf(at.x) > 150 and absf(at.z - world._road_z(at.x)) < 95:
 			_spawn_road_car(at.x - 103.0 * direction, direction, false)
 		traffic_timer = world.rng.randf_range(10.0, 18.0)
-	if introduced and not is_instance_valid(customer) and at.distance_to(PUMP) < 48:
+	if introduced and not is_instance_valid(customer) and at.distance_to(CHECKPOINT) < 48:
 		customer_timer -= delta
 		if customer_timer <= 0.0:
 			customer = _spawn_road_car(-108.0, 1.0, true)
-			fuel = 0.0
-			order_taken = false
-			_choose_customer_order()
+			traveler_greeted = false
+			papers_seen = false
+			cargo_seen = false
+			_prepare_traveler_line()
+			_make_inspection_record()
 
 	for index in range(road_cars.size() - 1, -1, -1):
 		var vehicle := road_cars[index]
@@ -579,25 +643,28 @@ func _update_traffic(delta: float, at: Vector3) -> void:
 			vehicle.queue_free()
 			road_cars.remove_at(index)
 			continue
-		if vehicle.at_pump:
+		if vehicle.at_checkpoint:
 			continue
-		var next_x := x + vehicle.direction * vehicle.pace * delta
-		if vehicle.stopping_for_fuel and not vehicle.departing:
+		var movement := -vehicle.direction if vehicle.turned_back else vehicle.direction
+		var next_x := x + movement * vehicle.pace * delta
+		if vehicle.checkpoint_visit and not vehicle.departing:
 			next_x = minf(next_x, BAY_X)
 		var next := Vector3(next_x, vehicle.position.y, _lane_z(vehicle, next_x))
 		var motion := next - vehicle.position
 		if motion.length_squared() > 0.000001:
-			vehicle.rotation.y = atan2(-motion.x, -motion.z)
+			var heading := -motion if vehicle.turned_back and x > -30.0 else motion
+			var yaw := atan2(-heading.x, -heading.z)
+			vehicle.rotation.y = lerp_angle(vehicle.rotation.y, yaw, minf(1.0, delta * 18.0))
 			vehicle.move_and_collide(motion)
-		if vehicle.stopping_for_fuel and not vehicle.departing and vehicle.position.x >= BAY_X - 0.02:
-			vehicle.at_pump = true
+		if vehicle.checkpoint_visit and not vehicle.departing and vehicle.position.x >= BAY_X - 0.02:
+			vehicle.at_checkpoint = true
 			_customer_steps_out()
-		if vehicle.departing and vehicle.position.x > 36.0 and vehicle == customer:
-			customer = null
+		if vehicle.departing and vehicle == customer:
+			if (vehicle.turned_back and vehicle.position.x < -40.0) or (not vehicle.turned_back and vehicle.position.x > 36.0):
+				customer = null
 
 
-func _choose_customer_order() -> void:
-	requested_gallons = world.rng.randi_range(4, 12)
+func _prepare_traveler_line() -> void:
 	if customer_number % 5 == 0:
 		unsettling_slot = world.rng.randi_range(0, 4)
 	customer_line = ""
@@ -611,6 +678,7 @@ func _customer_steps_out() -> void:
 	add_child(customer_person)
 	customer_person.global_position = _customer_seat()
 	customer_person.scale = Vector3.ONE * 0.90
+	world._sign(customer, vehicle_plate, Vector3(0, 0.55, 2.145), 0.0, 0.0033, 25)
 	customer_legs = _make_person_model(customer_person, preload("res://assets/customer_face.png"), "pickup")
 	customer_path = PackedVector3Array([_customer_step(), customer.to_global(Vector3(1.91, -0.04, -1.25))])
 	customer_waypoint = 0
@@ -627,14 +695,14 @@ func _customer_step() -> Vector3:
 	return customer.to_global(Vector3(1.35, -0.04, 0.06))
 
 
-func _take_customer_order(player: CharacterBody3D) -> void:
-	order_taken = true
+func _greet_traveler(player: CharacterBody3D) -> void:
+	traveler_greeted = true
 	var facing := Vector3(player.global_position.x, customer_person.global_position.y, player.global_position.z)
 	customer_person.look_at(facing, Vector3.UP, true)
-	var lines: Array[String] = ["%d gallons, please." % requested_gallons]
+	var lines: Array[String] = ["Papers and cargo manifest, comrade. Everything is in order."]
 	if not customer_line.is_empty():
 		lines.append(customer_line)
-	_start_dialogue("CUSTOMER", lines)
+	_start_dialogue("CITIZEN", lines)
 
 
 func _finish_customer() -> void:
@@ -642,7 +710,7 @@ func _finish_customer() -> void:
 	customer_returning = true
 	customer_path = PackedVector3Array([_customer_step(), _customer_seat()])
 	customer_waypoint = 0
-	notice_timer = 4.0
+
 
 
 func _update_customer_person(delta: float) -> void:
@@ -671,31 +739,33 @@ func _update_customer_person(delta: float) -> void:
 		customer_person.queue_free()
 		customer_person = null
 		customer_legs.clear()
-		customer.at_pump = false
+		customer.at_checkpoint = false
 		customer.departing = true
 		customer_timer = world.rng.randf_range(12.0, 20.0)
 	else:
 		customer_ready = true
 		for leg in customer_legs:
 			leg.rotation.x = 0.0
-		customer_person.look_at(Vector3(PUMP.x, target.y, PUMP.z), Vector3.UP, true)
+		customer_person.look_at(Vector3(CHECKPOINT.x, target.y, CHECKPOINT.z), Vector3.UP, true)
 
 
 func _lane_z(vehicle: RoadCar, x: float) -> float:
 	var lane: float = world._road_z(x) + vehicle.direction * 1.26
-	if vehicle.stopping_for_fuel:
+	if vehicle.checkpoint_visit:
 		var pull_in := smoothstep(-5.0, BAY_X, x)
 		var merge := 1.0 - smoothstep(BAY_X, 33.0, x)
 		lane += 2.20 * pull_in * merge
+	if vehicle.turned_back:
+		lane -= 2.52 * smoothstep(30.0, 43.0, -x)
 	return lane
 
 
-func _spawn_road_car(x: float, direction: float, for_fuel: bool) -> RoadCar:
+func _spawn_road_car(x: float, direction: float, for_checkpoint: bool) -> RoadCar:
 	var vehicle := RoadCar.new()
 	add_child(vehicle)
 	vehicle.direction = direction
-	vehicle.pace = 15.0 if for_fuel else world.rng.randf_range(13.0, 18.0)
-	vehicle.stopping_for_fuel = for_fuel
+	vehicle.pace = 15.0 if for_checkpoint else world.rng.randf_range(13.0, 18.0)
+	vehicle.checkpoint_visit = for_checkpoint
 	vehicle.position = Vector3(x, 0.04, _lane_z(vehicle, x))
 	vehicle.rotation.y = -direction * PI / 2.0
 	_add_traffic_visuals(vehicle, world.rng.randi_range(0, traffic_models.size() - 1))
@@ -747,10 +817,6 @@ func _build_traffic_model(pickup: bool) -> ArrayMesh:
 		lamp.material_override = lights
 		world._box(vehicle, Vector3(side * 0.61, 0.67, 2.134), Vector3(0.24, 0.12, 0.035), "red")
 	world._box(vehicle, Vector3(0, 0.45, -2.04), Vector3(1.59, 0.12, 0.15), "steel")
-	var port: MeshInstance3D = world._cylinder(vehicle, FUEL_PORT, 0.085, 0.034, "steel")
-	port.rotation.z = PI / 2.0
-	var inlet: MeshInstance3D = world._cylinder(vehicle, FUEL_PORT + Vector3.RIGHT * 0.018, 0.049, 0.018, "tire")
-	inlet.rotation.z = PI / 2.0
 	# Each material becomes one surface, shared by all cars of this model.
 	var surfaces: Dictionary[Material, SurfaceTool] = {}
 	for part: MeshInstance3D in vehicle.get_children():
