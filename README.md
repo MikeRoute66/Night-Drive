@@ -21,7 +21,7 @@ Driving uses a cockpit camera. The road extends in both directions with stretche
 
 Open the shop's person door to meet the supervisor. Click through the briefing. After the last click, the supervisor remains until you look fully away. The coupe is parked in the garage. Use the inside button to open the garage door.
 
-Speak to travelers at the checkpoint and then press E near the traveler again to inspect their records. A current D12 permit must match the vehicle plate. The cargo must match the manifest and consist of food, clothing, or hand tools. Review both tabs before choosing **Admit** or **Turn back**. The barrier only opens for cleared vehicles.
+Speak to travelers at the checkpoint and then press E near the traveler again to inspect their records. A current D12 permit must match the vehicle plate. The cargo must match the manifest and consist of food, clothing, or hand tools. The paperwork lists only the declared cargo. Check the actual items in the open rear compartment before making a final ruling. The barrier only opens for cleared vehicles.
 
 ## GitHub Pages
 

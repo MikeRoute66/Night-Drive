@@ -601,12 +601,17 @@ func _make_player() -> void:
 
 func _input(event: InputEvent) -> void:
 	if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
-		if checkpoint.accepts_dialogue_click():
+		if checkpoint.is_game_lost():
+			get_viewport().set_input_as_handled()
+			get_tree().reload_current_scene.call_deferred()
+		elif checkpoint.accepts_dialogue_click():
 			checkpoint.advance_conversation()
 			get_viewport().set_input_as_handled()
 
 
 func _unhandled_input(event: InputEvent) -> void:
+	if checkpoint.is_game_lost():
+		return
 	if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
 		if not checkpoint.in_conversation():
 			Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
@@ -672,6 +677,8 @@ func _axis(positive: Key, alternate_positive: Key, negative: Key, alternate_nega
 
 
 func _physics_process(delta: float) -> void:
+	if checkpoint.is_game_lost():
+		return
 	var throttle := _axis(KEY_W, KEY_UP, KEY_S, KEY_DOWN)
 	var steering := _axis(KEY_D, KEY_RIGHT, KEY_A, KEY_LEFT)
 	if driving:

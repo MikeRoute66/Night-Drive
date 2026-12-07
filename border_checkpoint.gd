@@ -7,6 +7,9 @@ class RoadCar extends CharacterBody3D:
 	var at_checkpoint := false
 	var departing := false
 	var turned_back := false
+	var pickup := false
+	var trunk_lid: Node3D
+	var cargo: Node3D
 
 const BAY_X := 11.4
 const GATE_X := 16.8
@@ -18,7 +21,7 @@ const MANAGER_EYE_HEIGHT := 1.64
 const MANAGER_MODEL_HEIGHT := MANAGER_EYE_HEIGHT + 0.22
 const INTRO: Array[String] = [
 	"Eyes front, comrade. District Border Office 12. You are on inspection duty.",
-	"Require a current D12 permit with the same plate as the vehicle. Check the manifest against the cargo.",
+	"Read the number on the bumper. It must match a current D12 permit. Check the cargo in the back against the manifest.",
 	"Only food, clothing, or hand tools may cross. Turn back anyone whose papers or cargo fail inspection.",
 	"Admit a traveler only after both checks. The barrier lifts once the driver is back in the car.",
 	"An inspection is a public duty, comrade. The district keeps nothing off the books."
@@ -54,8 +57,8 @@ var checking_inspection := false
 var inspection_choices: HBoxContainer
 var checkpoint_gate: Node3D
 var papers_seen := false
-var cargo_seen := false
-var reading_cargo := false
+var manifest_seen := false
+var reading_manifest := false
 var vehicle_plate := ""
 var permit_plate := ""
 var permit_district := ""
@@ -75,7 +78,7 @@ var traffic_timer := 4.0
 var customer_timer := 3.0
 var notice_timer := 0.0
 var notice := ""
-var customer_person: Node3D
+var customer_person: CharacterBody3D
 var customer_legs: Array[MeshInstance3D] = []
 var customer_path: PackedVector3Array
 var customer_waypoint := 0
@@ -86,6 +89,15 @@ var customer_number := 0
 var unsettling_slot := 0
 var customer_line := ""
 var traveler_greeted := false
+
+enum Threat { NONE, DELAY, STALK, LOST }
+var threat_state := Threat.NONE
+var malicious := false
+var malicious_slot := 0
+var threat_timer := 0.0
+var animal_timer := 5.0
+var animal_player: AudioStreamPlayer3D
+var scare_player: AudioStreamPlayer
 
 
 func setup(game: Node3D, building: Node3D, ui_root: Control) -> void:
@@ -100,6 +112,40 @@ func setup(game: Node3D, building: Node3D, ui_root: Control) -> void:
 	_make_doors()
 	_make_checkpoint()
 	_make_interface(ui_root)
+	_make_sound_players()
+
+
+func _make_sound_players() -> void:
+	scare_player = AudioStreamPlayer.new()
+	add_child(scare_player)
+	animal_player = AudioStreamPlayer3D.new()
+	animal_player.max_distance = 90.0
+	animal_player.unit_size = 20.0
+	animal_player.volume_db = -7.0
+	add_child(animal_player)
+
+
+func _play_scare(sound: AudioStream, level: float) -> void:
+	scare_player.stream = sound
+	scare_player.volume_db = level
+	scare_player.play()
+
+
+func _tick_wildlife(delta: float, at: Vector3) -> void:
+	animal_timer -= delta
+	if animal_timer > 0.0 or animal_player.playing:
+		return
+	var calls: Array[AudioStream] = [
+		preload("res://assets/sounds/owl.wav"),
+		preload("res://assets/sounds/coyote.wav"),
+		preload("res://assets/sounds/fox.wav")
+	]
+	var angle: float = world.rng.randf_range(0.0, TAU)
+	var radius: float = world.rng.randf_range(21.0, 39.0)
+	animal_player.global_position = at + Vector3(cos(angle) * radius, 2.5, sin(angle) * radius)
+	animal_player.stream = calls[world.rng.randi_range(0, calls.size() - 1)]
+	animal_player.play()
+	animal_timer = world.rng.randf_range(11.0, 24.0)
 
 
 func _make_doors() -> void:
@@ -231,7 +277,8 @@ func _make_interface(ui_root: Control) -> void:
 	inspection_choices.add_theme_constant_override("separation", 18)
 	conversation.add_child(inspection_choices)
 	_add_form_choice(inspection_choices, "PAPERS", _inspect_papers)
-	_add_form_choice(inspection_choices, "CARGO", _inspect_cargo)
+	_add_form_choice(inspection_choices, "MANIFEST", _inspect_manifest)
+	_add_form_choice(inspection_choices, "STEP OUT", _close_inspection)
 	_add_form_choice(inspection_choices, "ADMIT", _judge_entry.bind(true))
 	_add_form_choice(inspection_choices, "TURN BACK", _judge_entry.bind(false))
 	inspection_choices.hide()
@@ -274,7 +321,7 @@ func in_conversation() -> bool:
 
 
 func accepts_dialogue_click() -> bool:
-	return in_conversation() and not checking_inspection
+	return in_conversation() and not checking_inspection and not is_game_lost()
 
 
 func advance_conversation() -> void:
@@ -378,6 +425,7 @@ func _introduce(camera: Camera3D, player: CharacterBody3D) -> void:
 	face_light.light_energy = 0.36
 	face_light.omni_range = 1.45
 	_start_dialogue("DEPOT SUPERVISOR", INTRO)
+	_play_scare(preload("res://assets/sounds/manager_appear.wav"), -13.0)
 
 
 func _make_person_model(parent: Node3D, face: Texture2D, clothes: String) -> Array[MeshInstance3D]:
@@ -475,6 +523,9 @@ func tick(delta: float, camera: Camera3D, player: CharacterBody3D, driving: bool
 		manager.queue_free()
 		manager = null
 		manager_parts.clear()
+		_play_scare(preload("res://assets/sounds/manager_vanish.wav"), -13.0)
+	_update_threat(delta, at, player, driving)
+	_tick_wildlife(delta, at)
 	_update_prompt(camera, player, driving)
 
 
@@ -536,8 +587,12 @@ func _update_prompt(camera: Camera3D, player: CharacterBody3D, driving: bool) ->
 	hint.get_parent().visible = not text.is_empty()
 
 
+func _random_plate() -> String:
+	return "D12-%03d" % world.rng.randi_range(100, 990)
+
+
 func _make_inspection_record() -> void:
-	vehicle_plate = "D12-%03d" % world.rng.randi_range(100, 990)
+	vehicle_plate = _random_plate()
 	permit_plate = vehicle_plate
 	permit_district = DISTRICT
 	permit_state = "CURRENT"
@@ -555,6 +610,9 @@ func _make_inspection_record() -> void:
 
 
 func _open_inspection() -> void:
+	if malicious and threat_state == Threat.NONE:
+		threat_state = Threat.DELAY
+		threat_timer = world.rng.randf_range(3.0, 5.0)
 	checking_inspection = true
 	restore_pointer_capture = Input.mouse_mode == Input.MOUSE_MODE_CAPTURED
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
@@ -567,27 +625,33 @@ func _open_inspection() -> void:
 
 func _inspect_papers() -> void:
 	papers_seen = true
-	reading_cargo = false
+	reading_manifest = false
 	_show_inspection()
 
 
-func _inspect_cargo() -> void:
-	cargo_seen = true
-	reading_cargo = true
+func _inspect_manifest() -> void:
+	manifest_seen = true
+	reading_manifest = true
 	_show_inspection()
 
 
 func _show_inspection(note := "") -> void:
-	if reading_cargo:
-		dialogue_text.text = "MANIFEST: %s    IN TRUNK: %s" % [declared_cargo, actual_cargo]
-		dialogue_text.text += "\nMATCH THE MANIFEST. ALLOW FOOD, CLOTHING, OR HAND TOOLS."
+	if reading_manifest:
+		dialogue_text.text = "DECLARED CARGO: %s\nSTEP OUT TO CHECK THE BACK OF THE CAR." % declared_cargo
 	else:
-		dialogue_text.text = "VEHICLE: %s    PERMIT: %s" % [vehicle_plate, permit_plate]
-		dialogue_text.text += "\nSTAMP: %s    STATUS: %s" % [permit_district, permit_state]
-		dialogue_text.text += "\nREQUIRE A CURRENT D12 PERMIT AND A MATCHING PLATE."
+		dialogue_text.text = "PERMIT PLATE: %s\nISSUING DISTRICT: %s    STATUS: %s" % [permit_plate, permit_district, permit_state]
+		dialogue_text.text += "\nSTEP OUT TO READ THE PLATE ON THE CAR."
 	if not note.is_empty():
 		dialogue_text.text += "\n" + note
 	dialogue_text.visible_characters = -1
+
+
+func _close_inspection() -> void:
+	checking_inspection = false
+	inspection_choices.hide()
+	dialogue.hide()
+	if restore_pointer_capture:
+		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 
 
 func _can_enter() -> bool:
@@ -595,23 +659,17 @@ func _can_enter() -> bool:
 
 
 func _judge_entry(admit: bool) -> void:
-	if not papers_seen or not cargo_seen:
-		_show_inspection("CHECK BOTH PAPERS AND CARGO BEFORE RULING.")
+	if not papers_seen or not manifest_seen:
+		_show_inspection("READ THE PAPERS AND THE MANIFEST BEFORE RULING.")
 		return
 	if admit != _can_enter():
-		_show_inspection("RULING CONFLICTS WITH DISTRICT RULES. REVIEW THE RECORD.")
+		_show_inspection("RULING REJECTED. CHECK THE VEHICLE AGAIN.")
 		return
-	checking_inspection = false
-	inspection_choices.hide()
-	dialogue.hide()
-	if restore_pointer_capture:
-		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
-	if admit:
-		_set_notice("ENTRY CLEARED. OPENING BARRIER.")
-	else:
-		customer.turned_back = true
-		_set_notice("ENTRY DENIED. VEHICLE TURNED BACK.")
-	_finish_customer()
+	_close_inspection()
+	customer.turned_back = not admit
+	_set_notice("ENTRY CLEARED." if admit else "ENTRY DENIED.")
+	if threat_state == Threat.NONE:
+		_finish_customer()
 
 
 func _set_notice(message: String) -> void:
@@ -629,12 +687,13 @@ func _update_traffic(delta: float, at: Vector3) -> void:
 	if introduced and not is_instance_valid(customer) and at.distance_to(CHECKPOINT) < 48:
 		customer_timer -= delta
 		if customer_timer <= 0.0:
+			_make_inspection_record()
 			customer = _spawn_road_car(-108.0, 1.0, true)
 			traveler_greeted = false
 			papers_seen = false
-			cargo_seen = false
+			manifest_seen = false
 			_prepare_traveler_line()
-			_make_inspection_record()
+			_reset_threat_for_traveler()
 
 	for index in range(road_cars.size() - 1, -1, -1):
 		var vehicle := road_cars[index]
@@ -674,17 +733,96 @@ func _prepare_traveler_line() -> void:
 
 
 func _customer_steps_out() -> void:
-	customer_person = Node3D.new()
+	customer_person = CharacterBody3D.new()
+	customer_person.collision_layer = 0
+	customer_person.motion_mode = CharacterBody3D.MOTION_MODE_FLOATING
+	var collider := CollisionShape3D.new()
+	var capsule := CapsuleShape3D.new()
+	capsule.radius = 0.24
+	capsule.height = 1.5
+	collider.shape = capsule
+	collider.position.y = 0.87
+	customer_person.add_child(collider)
 	add_child(customer_person)
 	customer_person.global_position = _customer_seat()
 	customer_person.scale = Vector3.ONE * 0.90
-	world._sign(customer, vehicle_plate, Vector3(0, 0.55, 2.145), 0.0, 0.0033, 25)
+	_show_vehicle_cargo(customer)
 	customer_legs = _make_person_model(customer_person, preload("res://assets/customer_face.png"), "pickup")
 	customer_path = PackedVector3Array([_customer_step(), customer.to_global(Vector3(1.91, -0.04, -1.25))])
 	customer_waypoint = 0
 	customer_stride = 0.0
 	customer_ready = false
 	customer_returning = false
+
+
+func _reset_threat_for_traveler() -> void:
+	var position_in_group := (customer_number - 1) % 15
+	if position_in_group == 0:
+		malicious_slot = world.rng.randi_range(0, 14)
+	malicious = position_in_group == malicious_slot
+	threat_state = Threat.NONE
+
+
+func is_game_lost() -> bool:
+	return threat_state == Threat.LOST
+
+
+func _update_threat(delta: float, at: Vector3, player: CharacterBody3D, driving: bool) -> void:
+	if threat_state == Threat.DELAY:
+		threat_timer -= delta
+		if threat_timer > 0.0:
+			return
+		threat_state = Threat.STALK
+		threat_timer = 0.0
+		customer_ready = false
+		customer_waypoint = customer_path.size()
+		if checking_inspection:
+			_close_inspection()
+	if threat_state != Threat.STALK or not is_instance_valid(customer_person):
+		return
+	threat_timer += delta
+	var approach := at - customer_person.global_position
+	approach.y = 0.0
+	if not driving and threat_timer >= 0.8 and approach.length_squared() < 0.81:
+		var sight := PhysicsRayQueryParameters3D.create(
+			customer_person.global_position + Vector3.UP, player.global_position + Vector3.UP, 1,
+			[customer_person.get_rid(), player.get_rid()]
+		)
+		if get_world_3d().direct_space_state.intersect_ray(sight).is_empty():
+			_end_shift(approach)
+			return
+	if approach.length_squared() < 0.04:
+		return
+	var direction := approach.normalized()
+	var pace := 1.45 if threat_timer < 3.4 else 5.65
+	customer_person.velocity = direction * pace
+	if customer_person.test_move(customer_person.global_transform, direction * 0.28):
+		for side in [-1.0, 1.0]:
+			var detour := direction.rotated(Vector3.UP, side * 1.0)
+			if not customer_person.test_move(customer_person.global_transform, detour * 0.28):
+				customer_person.velocity = detour * pace
+				break
+	customer_person.move_and_slide()
+	customer_person.rotation.y = lerp_angle(customer_person.rotation.y, atan2(direction.x, direction.z), minf(1.0, delta * 10.0))
+	customer_stride += delta * (8.0 if threat_timer < 3.4 else 18.0)
+	for i in customer_legs.size():
+		customer_legs[i].rotation.x = sin(customer_stride + i * PI) * 0.37
+
+
+func _end_shift(approach: Vector3) -> void:
+	threat_state = Threat.LOST
+	world.yaw = atan2(approach.x, approach.z)
+	world.pitch = -0.10
+	world._update_camera(0.0)
+	inspection_choices.hide()
+	hint.get_parent().hide()
+	dialogue_speaker.text = "DISTRICT BORDER OFFICE 12"
+	dialogue_action.text = "CLICK TO RESTART"
+	dialogue_text.text = "SHIFT TERMINATED"
+	dialogue_text.visible_characters = -1
+	dialogue.show()
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	_play_scare(preload("res://assets/sounds/attack.wav"), -0.5)
 
 
 func _customer_seat() -> Vector3:
@@ -739,6 +877,10 @@ func _update_customer_person(delta: float) -> void:
 		customer_person.queue_free()
 		customer_person = null
 		customer_legs.clear()
+		if is_instance_valid(customer.cargo):
+			customer.cargo.hide()
+		if is_instance_valid(customer.trunk_lid):
+			customer.trunk_lid.rotation.x = 0.0
 		customer.at_checkpoint = false
 		customer.departing = true
 		customer_timer = world.rng.randf_range(12.0, 20.0)
@@ -768,7 +910,16 @@ func _spawn_road_car(x: float, direction: float, for_checkpoint: bool) -> RoadCa
 	vehicle.checkpoint_visit = for_checkpoint
 	vehicle.position = Vector3(x, 0.04, _lane_z(vehicle, x))
 	vehicle.rotation.y = -direction * PI / 2.0
-	_add_traffic_visuals(vehicle, world.rng.randi_range(0, traffic_models.size() - 1))
+	var model_index: int = world.rng.randi_range(0, traffic_models.size() - 1)
+	vehicle.pickup = model_index == 1
+	_add_traffic_visuals(vehicle, model_index)
+	var plate := vehicle_plate if for_checkpoint else _random_plate()
+	_add_vehicle_plate(vehicle, plate)
+	if for_checkpoint and not vehicle.pickup:
+		vehicle.trunk_lid = Node3D.new()
+		vehicle.add_child(vehicle.trunk_lid)
+		vehicle.trunk_lid.position = Vector3(0, 0.79, 1.08)
+		world._box(vehicle.trunk_lid, Vector3(0, 0, 0.51), Vector3(1.62, 0.075, 1.05), "sedan")
 	var collider := CollisionShape3D.new()
 	var shape := BoxShape3D.new()
 	shape.size = Vector3(1.78, 1.28, 4.12)
@@ -777,6 +928,60 @@ func _spawn_road_car(x: float, direction: float, for_checkpoint: bool) -> RoadCa
 	collider.position.y = 0.78
 	road_cars.append(vehicle)
 	return vehicle
+
+
+func _white_label(parent: Node3D, words: String, at: Vector3, angle: float, pixel_size: float) -> void:
+	var label := Label3D.new()
+	label.font = preload("res://assets/PressStart2P-Regular.ttf")
+	label.text = words
+	label.font_size = 18
+	label.pixel_size = pixel_size
+	label.outline_size = 0
+	label.modulate = Color.WHITE
+	label.shaded = false
+	parent.add_child(label)
+	label.position = at
+	label.rotation.y = angle
+
+
+func _add_vehicle_plate(vehicle: RoadCar, plate: String) -> void:
+	for side in [-1.0, 1.0]:
+		var at := Vector3(0, 0.54, side * 2.18)
+		world._box(vehicle, at, Vector3(0.45, 0.12, 0.028), "tire")
+		_white_label(vehicle, plate, at + Vector3.BACK * side * 0.018, 0.0 if side > 0 else PI, 0.0026)
+
+
+func _show_vehicle_cargo(vehicle: RoadCar) -> void:
+	var cargo := Node3D.new()
+	vehicle.add_child(cargo)
+	vehicle.cargo = cargo
+	cargo.position = Vector3(0, 0.86 if vehicle.pickup else 0.70, 1.56)
+	if is_instance_valid(vehicle.trunk_lid):
+		vehicle.trunk_lid.rotation.x = -1.16
+	var material := "bark"
+	var size := Vector3(0.87, 0.30, 0.50)
+	match actual_cargo:
+		"FLOUR": material = "white"
+		"BLANKETS":
+			material = "uniform"
+			for fold in range(3):
+				world._box(cargo, Vector3(0, 0.29 + fold * 0.035, 0), Vector3(0.78, 0.035, 0.40), "uniform" if fold != 1 else "white")
+		"HAND TOOLS":
+			material = "steel"
+			world._box(cargo, Vector3(0, 0.33, 0), Vector3(0.28, 0.075, 0.064), "trim")
+		"UNREGISTERED RADIO":
+			material = "trim"
+			world._box(cargo, Vector3(-0.26, 0.36, 0), Vector3(0.022, 0.29, 0.022), "steel")
+		"UNMARKED MEDICINE":
+			material = "tool"
+			for i in range(3):
+				world._cylinder(cargo, Vector3((i - 1) * 0.21, 0.37, 0), 0.045, 0.16, "glass")
+		"RESTRICTED FILM":
+			material = "sedan"
+			world._cylinder(cargo, Vector3(0, 0.33, 0), 0.16, 0.08, "steel")
+	world._box(cargo, Vector3(0, size.y * 0.5, 0), size, material)
+	world._box(cargo, Vector3(0, 0.18, 0.257), Vector3(0.83, 0.12, 0.018), "trim")
+	_white_label(cargo, actual_cargo, Vector3(0, 0.18, 0.270), 0.0, 0.0022)
 
 
 func _add_traffic_visuals(parent: Node3D, model_index: int) -> void:
@@ -792,9 +997,10 @@ func _add_traffic_visuals(parent: Node3D, model_index: int) -> void:
 func _build_traffic_model(pickup: bool) -> ArrayMesh:
 	var vehicle := Node3D.new()
 	var paint := "pickup" if pickup else "sedan"
+	var rear := 0.79 if pickup else 0.64
 	world._shell(vehicle, paint, [
 		[-2.05, 0.80, 0.36, 0.72], [-1.76, 0.88, 0.32, 0.83],
-		[-0.85, 0.90, 0.31, 0.85], [1.74, 0.87, 0.32, 0.79],
+		[-0.85, 0.90, 0.31, 0.85], [1.74, 0.87, 0.32, rear],
 		[2.13, 0.81, 0.36, 0.69]
 	], 0.12)
 	if pickup:
