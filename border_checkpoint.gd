@@ -1088,10 +1088,10 @@ func _spawn_road_car(x: float, direction: float, for_checkpoint: bool) -> RoadCa
 		world._box(vehicle.trunk_lid, Vector3(0, 0, 0.51), Vector3(1.62, 0.075, 1.05), "sedan")
 	var collider := CollisionShape3D.new()
 	var shape := BoxShape3D.new()
-	shape.size = Vector3(1.78, 1.28, 4.12)
+	shape.size = Vector3(1.78, 1.42, 4.12)
 	collider.shape = shape
 	vehicle.add_child(collider)
-	collider.position.y = 0.78
+	collider.position.y = 0.71
 	road_cars.append(vehicle)
 	return vehicle
 
