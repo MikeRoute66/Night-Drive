@@ -11,7 +11,10 @@ Open `project.godot` in Godot 4.5.1 and press F6 with `main.tscn` open, or press
 | WASD or arrow keys | Walk | Accelerate, reverse, and steer |
 | Mouse | Look | |
 | Shift | Run | |
-| E | Interact with doors or travelers, or enter the coupe | Exit at low speed |
+| E | Interact, sleep, or enter a vehicle | Exit at low speed |
+| F | Toggle flashlight | |
+| 1 | Draw or holster pistol | |
+| Left click | Fire when the pistol is drawn or advance a conversation | |
 | B | | Brake |
 | H | | Toggle headlights |
 | R | | Reset the coupe to the shop |
@@ -22,6 +25,8 @@ Driving uses a cockpit camera. The road extends in both directions with stretche
 Open the shop's person door to meet the supervisor. Click through the briefing. After the last click, the supervisor remains until you look fully away. The coupe is parked in the garage. Use the inside button to open the garage door.
 
 Speak to travelers at the checkpoint and then press E near the traveler again to inspect their records. A current D12 permit must match the vehicle plate. The cargo must match the manifest and consist of food, clothing, or hand tools. The paperwork lists only the declared cargo. Check the actual items in the open rear compartment before making a final ruling. The barrier only opens for cleared vehicles.
+
+Each night brings ten travelers. A correct ruling pays 20 credits. If a driver attacks, shoot them, then enter their vehicle and park it completely off the road. Each impound adds 100 credits to the night's pay. After the tenth traveler is resolved, use the bed in the quarters to collect your pay and start the next night.
 
 ## GitHub Pages
 

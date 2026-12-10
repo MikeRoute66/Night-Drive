@@ -24,7 +24,8 @@ const INTRO: Array[String] = [
 	"Read the number on the bumper. It must match a current D12 permit. Check the cargo in the back against the manifest.",
 	"Only food, clothing, or hand tools may cross. Turn back anyone whose papers or cargo fail inspection.",
 	"Admit a traveler only after both checks. The barrier lifts once the driver is back in the car.",
-	"An inspection is a public duty, comrade. The district keeps nothing off the books."
+	"Ten travelers each night. The district pays for correct rulings. Sleep in the quarters once your shift is clear.",
+	"F for your flashlight. 1 draws or holsters your pistol. If a traveler attacks, shoot, then drive their vehicle off the road and park it. Impounds pay a bonus at the end of the shift."
 ]
 
 const UNSETTLING_LINES := [
@@ -90,7 +91,26 @@ var unsettling_slot := 0
 var customer_line := ""
 var traveler_greeted := false
 
+const SHIFT_SIZE := 10
+const RULING_PAY := 20
+const IMPOUND_PAY := 100
+const BED := Vector3(-4.8, 0.65, 2.9)
+
 enum Threat { NONE, DELAY, STALK, LOST }
+var sleeping := false
+var sleep_timer := 0.0
+var sleep_cover: ColorRect
+var night_visitor := ""
+var traveler_coat := "pickup"
+var night := 1
+var arrivals := 0
+var shift_pay := 0
+var impounds := 0
+var balance := 0
+var ledger: Label
+var attack_after_gate := false
+var awaiting_impound := false
+var encounter_rng := RandomNumberGenerator.new()
 var threat_state := Threat.NONE
 var malicious := false
 var malicious_slot := 0
@@ -101,6 +121,7 @@ var scare_player: AudioStreamPlayer
 
 
 func setup(game: Node3D, building: Node3D, ui_root: Control) -> void:
+	encounter_rng.randomize()
 	world = game
 	shop = building
 	lights = StandardMaterial3D.new()
@@ -112,6 +133,7 @@ func setup(game: Node3D, building: Node3D, ui_root: Control) -> void:
 	_make_doors()
 	_make_checkpoint()
 	_make_interface(ui_root)
+	_make_ledger()
 	_make_sound_players()
 
 
@@ -215,6 +237,12 @@ func _make_interface(ui_root: Control) -> void:
 	layer.add_child(canvas)
 	canvas.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	canvas.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	sleep_cover = ColorRect.new()
+	sleep_cover.color = Color.BLACK
+	sleep_cover.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	canvas.add_child(sleep_cover)
+	sleep_cover.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	sleep_cover.hide()
 
 	var font := SystemFont.new()
 	font.font_names = PackedStringArray(["Consolas", "Courier New", "Liberation Mono"])
@@ -299,6 +327,38 @@ func _make_interface(ui_root: Control) -> void:
 	prompt.hide()
 
 
+func _make_ledger() -> void:
+	ledger = Label.new()
+	dialogue_text.get_parent().add_child(ledger)
+	dialogue_text.get_parent().move_child(ledger, dialogue_text.get_index())
+	ledger.add_theme_font_override("font", preload("res://assets/PressStart2P-Regular.ttf"))
+	ledger.add_theme_font_size_override("font_size", 10)
+	dialogue.visibility_changed.connect(_refresh_ledger)
+	_refresh_ledger()
+
+
+func _refresh_ledger() -> void:
+	ledger.text = "NIGHT %d   TRAVELERS %d/%d   PAY %d" % [night, arrivals, SHIFT_SIZE, shift_pay]
+	ledger.visible = introduced and not is_game_lost()
+
+
+func _shift_ready() -> bool:
+	return arrivals == SHIFT_SIZE and not is_instance_valid(customer)
+
+
+func _sleep() -> void:
+	if not _shift_ready():
+		_start_dialogue("QUARTERS", ["Your shift is still open. Process all ten travelers and clear the road."])
+		return
+	var bonus := impounds * IMPOUND_PAY
+	balance += shift_pay + bonus
+	_start_dialogue("NIGHT %d PAY STATEMENT" % night, [
+		"Correct rulings: %d credits. Impound bonus: %d credits. Balance: %d credits." % [shift_pay, bonus, balance],
+		"Click to sleep and begin the next night."
+	])
+	sleeping = true
+
+
 func _add_form_choice(row: HBoxContainer, label: String, action: Callable) -> void:
 	var button := Button.new()
 	button.text = label
@@ -317,11 +377,11 @@ func _add_form_choice(row: HBoxContainer, label: String, action: Callable) -> vo
 
 
 func in_conversation() -> bool:
-	return is_instance_valid(dialogue) and dialogue.visible
+	return sleep_timer > 0.0 or (is_instance_valid(dialogue) and dialogue.visible)
 
 
 func accepts_dialogue_click() -> bool:
-	return in_conversation() and not checking_inspection and not is_game_lost()
+	return dialogue.visible and not checking_inspection and not is_game_lost()
 
 
 func advance_conversation() -> void:
@@ -333,6 +393,12 @@ func advance_conversation() -> void:
 		_show_dialogue_page(dialogue_page + 1)
 	else:
 		dialogue.hide()
+		if sleeping:
+			sleeping = false
+			sleep_timer = 1.6
+			world.pistol.hide()
+			world.flashlight.hide()
+			sleep_cover.show()
 
 
 func _start_dialogue(speaker: String, lines: Array[String]) -> void:
@@ -362,6 +428,8 @@ func interact(camera: Camera3D, player: CharacterBody3D) -> bool:
 				_introduce(camera, player)
 		"garage":
 			garage_open = not garage_open
+		"bed":
+			_sleep()
 		"customer":
 			if traveler_greeted:
 				_open_inspection()
@@ -376,6 +444,8 @@ func _focus(camera: Camera3D, player: CharacterBody3D) -> String:
 	if _looking_at_door(camera):
 		return "door"
 	var inside := shop.to_local(player.global_position)
+	if inside.x < 0.9 and inside.z > -3.8 and _looking_at(camera, shop.to_global(BED), 2.5):
+		return "bed"
 	if inside.z > -3.82 and inside.z < 3.87 and absf(inside.x) < 6.36:
 		if _looking_at(camera, garage_switch.global_position, 2.4):
 			return "garage"
@@ -507,11 +577,40 @@ func _manager_oval(parent: Node3D, mesh: SphereMesh, at: Vector3, size: Vector3,
 	return piece
 
 
+func _wake() -> void:
+	sleep_cover.hide()
+	if not night_visitor.is_empty():
+		var intruder := Node3D.new()
+		add_child(intruder)
+		var ahead: Vector3 = Vector3.FORWARD.rotated(Vector3.UP, world.yaw)
+		intruder.global_position = world.player.global_position + ahead * 0.31 + Vector3.UP * 0.15
+		intruder.look_at(intruder.global_position - ahead, Vector3.UP, true)
+		intruder.scale = Vector3.ONE * 0.90
+		_make_person_model(intruder, preload("res://assets/customer_face.png"), night_visitor)
+		var face_light := OmniLight3D.new()
+		intruder.add_child(face_light)
+		face_light.position = Vector3(-0.14, 1.73, 0.40)
+		face_light.light_energy = 1.15
+		face_light.omni_range = 1.4
+		_end_shift(-ahead)
+		return
+	night += 1
+	arrivals = 0
+	shift_pay = 0
+	impounds = 0
+	customer_timer = 3.0
+
+
 func tick(delta: float, camera: Camera3D, player: CharacterBody3D, driving: bool) -> void:
+	if sleep_timer > 0.0:
+		sleep_timer = maxf(0.0, sleep_timer - delta)
+		if sleep_timer == 0.0:
+			_wake()
+		return
 	notice_timer = maxf(0.0, notice_timer - delta)
 	person_door.rotation.y = move_toward(person_door.rotation.y, -PI * 0.55 if door_open else 0.0, delta * 4.0)
 	_update_garage(delta, player, driving)
-	var at: Vector3 = world.car.position if driving else player.position
+	var at: Vector3 = world._active_vehicle().position if driving else player.position
 	_update_traffic(delta, at)
 	_update_customer_person(delta)
 	var gate_open := is_instance_valid(customer) and customer.departing and not customer.turned_back and customer.position.x < GATE_X + 6.0
@@ -579,9 +678,10 @@ func _update_prompt(camera: Camera3D, player: CharacterBody3D, driving: bool) ->
 		match _focus(camera, player):
 			"door": text = "E  Close door" if door_open else "E  Open door"
 			"garage": text = "E  Close garage door" if garage_open else "E  Open garage door"
+			"bed": text = "E  Sleep" if _shift_ready() else "E  Check shift"
 			"customer":
 				text = "E  Inspect traveler" if traveler_greeted else "E  Speak with traveler"
-		if text.is_empty() and notice_timer > 0 and player.position.distance_to(CHECKPOINT) < 9.0:
+		if text.is_empty() and notice_timer > 0 and player.position.distance_to(CHECKPOINT) < 22.0:
 			text = notice
 	hint.text = text
 	hint.get_parent().visible = not text.is_empty()
@@ -610,9 +710,6 @@ func _make_inspection_record() -> void:
 
 
 func _open_inspection() -> void:
-	if malicious and threat_state == Threat.NONE:
-		threat_state = Threat.DELAY
-		threat_timer = world.rng.randf_range(3.0, 5.0)
 	checking_inspection = true
 	restore_pointer_capture = Input.mouse_mode == Input.MOUSE_MODE_CAPTURED
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
@@ -655,21 +752,32 @@ func _close_inspection() -> void:
 
 
 func _can_enter() -> bool:
-	return permit_state == "CURRENT" and permit_district == DISTRICT and permit_plate == vehicle_plate and declared_cargo == actual_cargo and actual_cargo in LEGAL_CARGO
+	return _documents_valid() and declared_cargo == actual_cargo and actual_cargo in LEGAL_CARGO
+
+
+func _documents_valid() -> bool:
+	return permit_state == "CURRENT" and permit_district == DISTRICT and permit_plate == vehicle_plate
 
 
 func _judge_entry(admit: bool) -> void:
 	if not papers_seen or not manifest_seen:
 		_show_inspection("READ THE PAPERS AND THE MANIFEST BEFORE RULING.")
 		return
-	if admit != _can_enter():
-		_show_inspection("RULING REJECTED. CHECK THE VEHICLE AGAIN.")
-		return
+	if admit and not malicious and not _documents_valid() and encounter_rng.randi_range(1, 20) == 1 and night_visitor.is_empty():
+		night_visitor = traveler_coat
+	var correct := admit == _can_enter()
+	if correct:
+		shift_pay += RULING_PAY
 	_close_inspection()
 	customer.turned_back = not admit
-	_set_notice("ENTRY CLEARED." if admit else "ENTRY DENIED.")
-	if threat_state == Threat.NONE:
-		_finish_customer()
+	var ruling := "ENTRY CLEARED." if admit else "ENTRY DENIED."
+	_set_notice("%s  +%d CREDITS" % [ruling, RULING_PAY] if correct else ruling + "  NO PAY.")
+	if malicious and not admit:
+		customer_ready = false
+		threat_state = Threat.DELAY
+		threat_timer = encounter_rng.randf_range(3.0, 5.0)
+		return
+	_finish_customer()
 
 
 func _set_notice(message: String) -> void:
@@ -684,14 +792,16 @@ func _update_traffic(delta: float, at: Vector3) -> void:
 		if absf(at.x) > 150 and absf(at.z - world._road_z(at.x)) < 95:
 			_spawn_road_car(at.x - 103.0 * direction, direction, false)
 		traffic_timer = world.rng.randf_range(10.0, 18.0)
-	if introduced and not is_instance_valid(customer) and at.distance_to(CHECKPOINT) < 48:
+	if introduced and arrivals < SHIFT_SIZE and not is_instance_valid(customer) and at.distance_to(CHECKPOINT) < 48:
 		customer_timer -= delta
 		if customer_timer <= 0.0:
+			arrivals += 1
 			_make_inspection_record()
 			customer = _spawn_road_car(-108.0, 1.0, true)
 			traveler_greeted = false
 			papers_seen = false
 			manifest_seen = false
+			traveler_coat = ["pickup", "sedan", "trim", "bark"][world.rng.randi_range(0, 3)]
 			_prepare_traveler_line()
 			_reset_threat_for_traveler()
 
@@ -702,7 +812,7 @@ func _update_traffic(delta: float, at: Vector3) -> void:
 			vehicle.queue_free()
 			road_cars.remove_at(index)
 			continue
-		if vehicle.at_checkpoint:
+		if vehicle.at_checkpoint or vehicle == world.seized_vehicle:
 			continue
 		var movement := -vehicle.direction if vehicle.turned_back else vehicle.direction
 		var next_x := x + movement * vehicle.pace * delta
@@ -719,8 +829,19 @@ func _update_traffic(delta: float, at: Vector3) -> void:
 			vehicle.at_checkpoint = true
 			_customer_steps_out()
 		if vehicle.departing and vehicle == customer:
+			if malicious and not vehicle.turned_back and vehicle.position.x > GATE_X + 4.0:
+				vehicle.at_checkpoint = true
+				vehicle.departing = false
+				_customer_steps_out(false)
+				customer_waypoint = customer_path.size()
+				customer_person.global_position = _customer_step()
+				customer_ready = false
+				attack_after_gate = true
+				_begin_attack()
+				continue
 			if (vehicle.turned_back and vehicle.position.x < -40.0) or (not vehicle.turned_back and vehicle.position.x > 36.0):
 				customer = null
+				_announce_shift_end()
 
 
 func _prepare_traveler_line() -> void:
@@ -732,22 +853,23 @@ func _prepare_traveler_line() -> void:
 	customer_number += 1
 
 
-func _customer_steps_out() -> void:
+func _customer_steps_out(show_cargo := true) -> void:
 	customer_person = CharacterBody3D.new()
-	customer_person.collision_layer = 0
+	customer_person.collision_layer = 2
 	customer_person.motion_mode = CharacterBody3D.MOTION_MODE_FLOATING
 	var collider := CollisionShape3D.new()
 	var capsule := CapsuleShape3D.new()
 	capsule.radius = 0.24
-	capsule.height = 1.5
+	capsule.height = 1.79
 	collider.shape = capsule
 	collider.position.y = 0.87
 	customer_person.add_child(collider)
 	add_child(customer_person)
 	customer_person.global_position = _customer_seat()
 	customer_person.scale = Vector3.ONE * 0.90
-	_show_vehicle_cargo(customer)
-	customer_legs = _make_person_model(customer_person, preload("res://assets/customer_face.png"), "pickup")
+	if show_cargo:
+		_show_vehicle_cargo(customer)
+	customer_legs = _make_person_model(customer_person, preload("res://assets/customer_face.png"), traveler_coat)
 	customer_path = PackedVector3Array([_customer_step(), customer.to_global(Vector3(1.91, -0.04, -1.25))])
 	customer_waypoint = 0
 	customer_stride = 0.0
@@ -758,8 +880,9 @@ func _customer_steps_out() -> void:
 func _reset_threat_for_traveler() -> void:
 	var position_in_group := (customer_number - 1) % 15
 	if position_in_group == 0:
-		malicious_slot = world.rng.randi_range(0, 14)
+		malicious_slot = encounter_rng.randi_range(0, 14)
 	malicious = position_in_group == malicious_slot
+	attack_after_gate = false
 	threat_state = Threat.NONE
 
 
@@ -767,23 +890,29 @@ func is_game_lost() -> bool:
 	return threat_state == Threat.LOST
 
 
+func _begin_attack() -> void:
+	threat_state = Threat.STALK
+	threat_timer = 0.0
+	customer_ready = false
+	customer_waypoint = customer_path.size()
+	if checking_inspection:
+		_close_inspection()
+	var blade: MeshInstance3D = world._box(customer_person, Vector3(-0.38, 0.83, 0.23), Vector3(0.035, 0.048, 0.28), "steel")
+	blade.rotation.x = -0.32
+
+
 func _update_threat(delta: float, at: Vector3, player: CharacterBody3D, driving: bool) -> void:
 	if threat_state == Threat.DELAY:
 		threat_timer -= delta
 		if threat_timer > 0.0:
 			return
-		threat_state = Threat.STALK
-		threat_timer = 0.0
-		customer_ready = false
-		customer_waypoint = customer_path.size()
-		if checking_inspection:
-			_close_inspection()
+		_begin_attack()
 	if threat_state != Threat.STALK or not is_instance_valid(customer_person):
 		return
 	threat_timer += delta
 	var approach := at - customer_person.global_position
 	approach.y = 0.0
-	if not driving and threat_timer >= 0.8 and approach.length_squared() < 0.81:
+	if not driving and threat_timer >= (0.15 if attack_after_gate else 0.8) and approach.length_squared() < 0.81:
 		var sight := PhysicsRayQueryParameters3D.create(
 			customer_person.global_position + Vector3.UP, player.global_position + Vector3.UP, 1,
 			[customer_person.get_rid(), player.get_rid()]
@@ -794,7 +923,7 @@ func _update_threat(delta: float, at: Vector3, player: CharacterBody3D, driving:
 	if approach.length_squared() < 0.04:
 		return
 	var direction := approach.normalized()
-	var pace := 1.45 if threat_timer < 3.4 else 5.65
+	var pace := 10.0 if attack_after_gate else (1.45 if threat_timer < 3.4 else 5.65)
 	customer_person.velocity = direction * pace
 	if customer_person.test_move(customer_person.global_transform, direction * 0.28):
 		for side in [-1.0, 1.0]:
@@ -804,9 +933,45 @@ func _update_threat(delta: float, at: Vector3, player: CharacterBody3D, driving:
 				break
 	customer_person.move_and_slide()
 	customer_person.rotation.y = lerp_angle(customer_person.rotation.y, atan2(direction.x, direction.z), minf(1.0, delta * 10.0))
-	customer_stride += delta * (8.0 if threat_timer < 3.4 else 18.0)
+	customer_stride += delta * (8.0 if pace < 2.0 else 18.0)
 	for i in customer_legs.size():
 		customer_legs[i].rotation.x = sin(customer_stride + i * PI) * 0.37
+
+
+func hit_attacker(body: Object) -> void:
+	if threat_state != Threat.STALK or body != customer_person:
+		return
+	threat_state = Threat.NONE
+	customer_person.queue_free()
+	customer_person = null
+	customer_legs.clear()
+	awaiting_impound = true
+	_set_notice("E AT THE DRIVER DOOR. PARK THE VEHICLE OFF THE ROAD.")
+
+
+func available_impound() -> CharacterBody3D:
+	return customer if awaiting_impound else null
+
+
+func parked_impound(vehicle: CharacterBody3D) -> void:
+	if not awaiting_impound or vehicle != customer:
+		return
+	for corner in [Vector3(-1.0, 0, -2.1), Vector3(1.0, 0, -2.1), Vector3(-1.0, 0, 2.1), Vector3(1.0, 0, 2.1)]:
+		if world._distance_from_road(vehicle.to_global(corner)) < world.ROAD_HALF_WIDTH + 0.4:
+			_set_notice("MOVE THE ENTIRE VEHICLE OFF THE ROAD.")
+			return
+	impounds += 1
+	awaiting_impound = false
+	customer = null
+	customer_timer = 4.0
+	_set_notice("VEHICLE IMPOUNDED.")
+	_announce_shift_end()
+
+
+func _announce_shift_end() -> void:
+	if _shift_ready():
+		_set_notice("SHIFT COMPLETE. SLEEP IN THE QUARTERS.")
+		notice_timer = 18.0
 
 
 func _end_shift(approach: Vector3) -> void:
@@ -815,6 +980,7 @@ func _end_shift(approach: Vector3) -> void:
 	world.pitch = -0.10
 	world._update_camera(0.0)
 	inspection_choices.hide()
+	ledger.hide()
 	hint.get_parent().hide()
 	dialogue_speaker.text = "DISTRICT BORDER OFFICE 12"
 	dialogue_action.text = "CLICK TO RESTART"

@@ -30,6 +30,13 @@ var road_headlight: SpotLight3D
 var headlight_lenses: StandardMaterial3D
 var headlights_on := true
 var driving := false
+var seized_vehicle: CharacterBody3D
+var flashlight: SpotLight3D
+var pistol: Node3D
+var pistol_flash: OmniLight3D
+var pistol_sound: AudioStreamPlayer
+var pistol_cooldown := 0.0
+var shot_requested := false
 var yaw := PI
 var pitch := -0.07
 var speed := 0.0
@@ -289,6 +296,18 @@ func _make_shop() -> void:
 	_box(self, Vector3(16, 1.15, 25.5), Vector3(0.16, 2.3, 0.16), "bark", true)
 	_box(self, Vector3(16, 2.11, 25.5), Vector3(2.7, 0.73, 0.17), "trim")
 	_sign(self, "AUTO REPAIR", Vector3(16, 2.12, 25.4), PI, 0.009, 34)
+	_box(shop, Vector3(0.95, 1.58, 1.05), Vector3(0.15, 3.15, 5.65), "siding", true)
+	_box(shop, Vector3(-4.8, 0.27, 2.85), Vector3(2.3, 0.48, 1.12), "bark", true)
+	_box(shop, Vector3(-4.8, 0.56, 2.85), Vector3(2.24, 0.17, 1.08), "concrete")
+	_box(shop, Vector3(-4.46, 0.66, 2.85), Vector3(1.45, 0.07, 1.09), "pickup")
+	_box(shop, Vector3(-5.63, 0.69, 2.85), Vector3(0.49, 0.13, 0.75), "light")
+	_sign(shop, "QUARTERS", Vector3(-4.8, 1.60, 3.86), PI, 0.005, 30)
+	var bedside_light := OmniLight3D.new()
+	shop.add_child(bedside_light)
+	bedside_light.position = Vector3(-4.8, 2.48, 2.3)
+	bedside_light.omni_range = 5.0
+	bedside_light.light_color = Color("#ffe2ab")
+	bedside_light.light_energy = 0.8
 	add_child(checkpoint)
 	checkpoint.setup(self, shop, get_node("../../.."))
 
@@ -597,6 +616,51 @@ func _make_player() -> void:
 	camera.far = 110
 	add_child(camera)
 	camera.make_current()
+	_make_player_gear()
+
+
+func _make_player_gear() -> void:
+	flashlight = SpotLight3D.new()
+	camera.add_child(flashlight)
+	flashlight.position = Vector3(-0.12, -0.07, 0.0)
+	flashlight.spot_range = 24.0
+	flashlight.spot_angle = 26.0
+	flashlight.light_color = Color("#fff4d7")
+	flashlight.light_energy = 2.4
+	flashlight.hide()
+
+	pistol = Node3D.new()
+	camera.add_child(pistol)
+	pistol.position = Vector3(0.19, -0.18, -0.37)
+	_box(pistol, Vector3(0, 0.01, -0.08), Vector3(0.05, 0.045, 0.23), "steel")
+	_box(pistol, Vector3(0, -0.056, -0.012), Vector3(0.047, 0.13, 0.075), "trim")
+	_box(pistol, Vector3(0, 0.034, -0.17), Vector3(0.013, 0.013, 0.015), "light")
+	pistol.hide()
+	pistol_flash = OmniLight3D.new()
+	pistol.add_child(pistol_flash)
+	pistol_flash.position.z = -0.24
+	pistol_flash.light_color = Color("#ffba66")
+	pistol_flash.light_energy = 4.0
+	pistol_flash.omni_range = 4.0
+	pistol_flash.hide()
+	pistol_sound = AudioStreamPlayer.new()
+	pistol_sound.stream = preload("res://assets/sounds/pistol.wav")
+	add_child(pistol_sound)
+
+
+func _fire() -> void:
+	if driving or checkpoint.in_conversation() or not pistol.visible or pistol_cooldown > 0:
+		return
+	pistol_cooldown = 0.32
+	pistol_sound.play()
+	pistol_flash.show()
+	pistol.rotation.x = 0.21
+	var start := camera.global_position
+	var end := start - camera.global_basis.z * 45.0
+	var query := PhysicsRayQueryParameters3D.create(start, end, 3, [player.get_rid()])
+	var impact := get_world_3d().direct_space_state.intersect_ray(query)
+	if not impact.is_empty():
+		checkpoint.hit_attacker(impact.collider)
 
 
 func _input(event: InputEvent) -> void:
@@ -614,7 +678,10 @@ func _unhandled_input(event: InputEvent) -> void:
 		return
 	if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
 		if not checkpoint.in_conversation():
-			Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+			if Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
+				shot_requested = true
+			else:
+				Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 	elif event is InputEventMouseMotion and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED and not driving:
 		yaw -= event.relative.x * 0.0024
 		pitch = clampf(pitch - event.relative.y * 0.0024, -1.42, 1.42)
@@ -625,11 +692,17 @@ func _unhandled_input(event: InputEvent) -> void:
 			KEY_E:
 				if driving or not checkpoint.interact(camera, player):
 					_toggle_car()
+			KEY_F:
+				if not driving and not checkpoint.in_conversation():
+					flashlight.visible = not flashlight.visible
+			KEY_1:
+				if not driving and not checkpoint.in_conversation():
+					pistol.visible = not pistol.visible
 			KEY_H:
-				if driving:
+				if driving and seized_vehicle == null:
 					_set_headlights(not headlights_on)
 			KEY_R:
-				if driving:
+				if driving and seized_vehicle == null:
 					car.position = PARK
 					car.rotation.y = CAR_YAW
 					speed = 0.0
@@ -638,10 +711,19 @@ func _unhandled_input(event: InputEvent) -> void:
 					_update_camera(0.0)
 
 
+func _active_vehicle() -> CharacterBody3D:
+	return seized_vehicle if seized_vehicle != null else car
+
+
 func _toggle_car() -> void:
 	if not driving:
-		if player.position.distance_to(car.position) > 3.2:
+		var candidate: CharacterBody3D = checkpoint.available_impound()
+		if candidate != null and player.position.distance_to(candidate.to_global(Vector3(-0.9, 0, 0))) < 3.2:
+			seized_vehicle = candidate
+		elif player.position.distance_to(car.position) > 3.2:
 			return
+		pistol.hide()
+		flashlight.hide()
 		driving = true
 		player.collision_layer = 0
 		player.collision_mask = 0
@@ -649,6 +731,7 @@ func _toggle_car() -> void:
 		return
 	if absf(speed) > 1.8:
 		return
+	var vehicle := _active_vehicle()
 	var probe := PhysicsShapeQueryParameters3D.new()
 	var capsule := CapsuleShape3D.new()
 	capsule.radius = 0.36
@@ -656,7 +739,7 @@ func _toggle_car() -> void:
 	probe.shape = capsule
 	probe.exclude = [player.get_rid()]
 	for side in [-1, 1]:
-		var exit_point: Vector3 = car.position + car.basis.x * side * 1.65
+		var exit_point: Vector3 = vehicle.position + vehicle.basis.x * side * 1.65
 		probe.transform = Transform3D(Basis.IDENTITY, exit_point + Vector3.UP)
 		if not get_world_3d().direct_space_state.intersect_shape(probe, 1).is_empty():
 			continue
@@ -666,7 +749,10 @@ func _toggle_car() -> void:
 		player.collision_mask = 1
 		driving = false
 		speed = 0.0
-		yaw = car.rotation.y
+		yaw = vehicle.rotation.y
+		if seized_vehicle != null:
+			seized_vehicle = null
+			checkpoint.parked_impound(vehicle)
 		pitch = -0.07
 		_update_camera(0.0)
 		return
@@ -692,13 +778,20 @@ func _physics_process(delta: float) -> void:
 		player.velocity.z = direction.z * pace
 		player.velocity.y -= 22.0 * delta
 		player.move_and_slide()
-	_stream_landscape(car.position if driving else player.position)
+	_stream_landscape(_active_vehicle().position if driving else player.position)
 	_update_camera(delta)
+	pistol_cooldown = maxf(0.0, pistol_cooldown - delta)
+	pistol_flash.visible = pistol_cooldown > 0.27
+	pistol.rotation.x = move_toward(pistol.rotation.x, 0.0, delta * 2.0)
+	if shot_requested:
+		shot_requested = false
+		_fire()
 	checkpoint.tick(delta, camera, player, driving)
 
 
 func _drive(delta: float, throttle: float, steering: float) -> void:
-	var on_road := _distance_from_road(car.position) < ROAD_HALF_WIDTH
+	var vehicle := _active_vehicle()
+	var on_road := _distance_from_road(vehicle.position) < ROAD_HALF_WIDTH
 	var max_speed := 23.0 if on_road else 12.0
 	var target := throttle * (max_speed if throttle > 0 else 7.0)
 	var acceleration := 12.0 if throttle != 0.0 else 5.0
@@ -706,14 +799,16 @@ func _drive(delta: float, throttle: float, steering: float) -> void:
 		target = 0.0
 		acceleration = 28.0
 	speed = move_toward(speed, target, acceleration * delta)
-	car.rotation.y -= steering * signf(speed) * minf(absf(speed) * 0.29, 1.65) * delta
-	var forward := -car.basis.z
-	car.velocity = forward * speed + Vector3.DOWN * 3.0
-	car.move_and_slide()
-	for i in car.get_slide_collision_count():
-		if absf(car.get_slide_collision(i).get_normal().dot(forward)) > 0.35:
+	vehicle.rotation.y -= steering * signf(speed) * minf(absf(speed) * 0.29, 1.65) * delta
+	var forward := -vehicle.basis.z
+	vehicle.velocity = forward * speed + Vector3.DOWN * 3.0
+	vehicle.move_and_slide()
+	for i in vehicle.get_slide_collision_count():
+		if absf(vehicle.get_slide_collision(i).get_normal().dot(forward)) > 0.35:
 			speed = move_toward(speed, 0.0, 35.0 * delta)
 			break
+	if vehicle != car:
+		return
 	steering_wheel.rotation.z = lerpf(steering_wheel.rotation.z, -steering * 0.92, minf(delta * 10.0, 1.0))
 	for wheel in wheels:
 		wheel.rotate_x(-speed * delta / 0.36)
@@ -721,8 +816,10 @@ func _drive(delta: float, throttle: float, steering: float) -> void:
 
 func _update_camera(delta: float) -> void:
 	if driving:
-		camera.position = car.to_global(Vector3(-0.34, 1.19, 0.60))
-		camera.rotation = Vector3(-0.11, car.rotation.y, 0.0)
+		var vehicle := _active_vehicle()
+		var seat := Vector3(-0.34, 1.19, 0.60) if vehicle == car else Vector3(-0.37, 1.24, -0.42)
+		camera.position = vehicle.to_global(seat)
+		camera.rotation = Vector3(-0.11, vehicle.rotation.y, 0.0)
 	else:
 		camera.position = player.position + Vector3.UP * 1.64
 		camera.rotation = Vector3(pitch, yaw, 0.0)
