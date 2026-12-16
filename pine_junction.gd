@@ -5,6 +5,7 @@ const CHUNK_RADIUS := 2
 const BEND_INTERVAL := 144.0
 const ROAD_CENTER := 20.0
 const PLAYER_HEIGHT := 1.75
+const RUN_SPEED := 7.0
 const ROAD_HALF_WIDTH := 3.8
 const PARK := Vector3(-0.47, 0, 33.0)
 const CAR_YAW := 0.0
@@ -717,8 +718,8 @@ func _active_vehicle() -> CharacterBody3D:
 
 func _toggle_car() -> void:
 	if not driving:
-		var candidate: CharacterBody3D = checkpoint.available_impound()
-		if candidate != null and player.position.distance_to(candidate.to_global(Vector3(-0.9, 0, 0))) < 3.2:
+		var candidate: CharacterBody3D = checkpoint.available_impound(player.position)
+		if candidate != null:
 			seized_vehicle = candidate
 		elif player.position.distance_to(car.position) > 3.2:
 			return
@@ -773,7 +774,7 @@ func _physics_process(delta: float) -> void:
 		player.velocity = Vector3.ZERO
 	else:
 		var direction := Vector3(steering, 0.0, -throttle).limit_length().rotated(Vector3.UP, yaw)
-		var pace := 7.0 if Input.is_physical_key_pressed(KEY_SHIFT) else 4.3
+		var pace := RUN_SPEED if Input.is_physical_key_pressed(KEY_SHIFT) else 4.3
 		player.velocity.x = direction.x * pace
 		player.velocity.z = direction.z * pace
 		player.velocity.y -= 22.0 * delta

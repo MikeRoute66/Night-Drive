@@ -26,7 +26,7 @@ Open the shop's person door to meet the supervisor. Click through the briefing. 
 
 Speak to travelers at the checkpoint and then press E near the traveler again to inspect their records. A current D12 permit must match the vehicle plate. The cargo must match the manifest and consist of food, clothing, or hand tools. The paperwork lists only the declared cargo. Check the actual items in the open rear compartment before making a final ruling. The barrier only opens for cleared vehicles.
 
-Each night brings ten travelers. A correct ruling pays 20 credits. If a driver attacks, shoot them, then enter their vehicle and park it completely off the road. Each impound adds 100 credits to the night's pay. After the tenth traveler is resolved, use the bed in the quarters to collect your pay and start the next night.
+Each night brings ten travelers. Cars start arriving automatically and queue behind the checkpoint. A hostile driver who spends five seconds waiting can leave their car and hunt you at 1.5 times your sprint speed. A correct ruling pays 20 credits. If a driver attacks, shoot them, then enter their vehicle and park it completely off the road. Each impound adds 100 credits to the night's pay. After the tenth traveler is resolved, use the bed in the quarters to collect your pay and start the next night.
 
 ## GitHub Pages
 

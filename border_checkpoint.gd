@@ -10,6 +10,24 @@ class RoadCar extends CharacterBody3D:
 	var pickup := false
 	var trunk_lid: Node3D
 	var cargo: Node3D
+	var plate: String
+	var coat: String
+	var hostile := false
+	var wait_time := 0.0
+	var turning := false
+	var impounded := false
+	var blocked_at := INF
+
+class Pursuer:
+	var vehicle: RoadCar
+	var body: CharacterBody3D
+	var legs: Array[MeshInstance3D]
+	var stride := 0.0
+	var elapsed := 0.0
+
+const QUEUE_SPACING := 6.8
+const QUEUE_PATIENCE := 5.0
+const ARRIVAL_X := -108.0
 
 const BAY_X := 11.4
 const GATE_X := 16.8
@@ -96,7 +114,7 @@ const RULING_PAY := 20
 const IMPOUND_PAY := 100
 const BED := Vector3(-4.8, 0.65, 2.9)
 
-enum Threat { NONE, DELAY, STALK, LOST }
+enum Threat { NONE, DELAY, LOST }
 var sleeping := false
 var sleep_timer := 0.0
 var sleep_cover: ColorRect
@@ -108,8 +126,9 @@ var shift_pay := 0
 var impounds := 0
 var balance := 0
 var ledger: Label
-var attack_after_gate := false
-var awaiting_impound := false
+var waiting_cars: Array[RoadCar] = []
+var pursuers: Array[Pursuer] = []
+var impound_cars: Array[RoadCar] = []
 var encounter_rng := RandomNumberGenerator.new()
 var threat_state := Threat.NONE
 var malicious := false
@@ -343,7 +362,7 @@ func _refresh_ledger() -> void:
 
 
 func _shift_ready() -> bool:
-	return arrivals == SHIFT_SIZE and not is_instance_valid(customer)
+	return arrivals == SHIFT_SIZE and customer == null and waiting_cars.is_empty() and pursuers.is_empty() and impound_cars.is_empty()
 
 
 func _sleep() -> void:
@@ -692,7 +711,7 @@ func _random_plate() -> String:
 
 
 func _make_inspection_record() -> void:
-	vehicle_plate = _random_plate()
+	vehicle_plate = customer.plate
 	permit_plate = vehicle_plate
 	permit_district = DISTRICT
 	permit_state = "CURRENT"
@@ -792,81 +811,107 @@ func _update_traffic(delta: float, at: Vector3) -> void:
 		if absf(at.x) > 150 and absf(at.z - world._road_z(at.x)) < 95:
 			_spawn_road_car(at.x - 103.0 * direction, direction, false)
 		traffic_timer = world.rng.randf_range(10.0, 18.0)
-	if introduced and arrivals < SHIFT_SIZE and not is_instance_valid(customer) and at.distance_to(CHECKPOINT) < 48:
+	if arrivals < SHIFT_SIZE:
 		customer_timer -= delta
 		if customer_timer <= 0.0:
-			arrivals += 1
-			_make_inspection_record()
-			customer = _spawn_road_car(-108.0, 1.0, true)
-			traveler_greeted = false
-			papers_seen = false
-			manifest_seen = false
-			traveler_coat = ["pickup", "sedan", "trim", "bark"][world.rng.randi_range(0, 3)]
-			_prepare_traveler_line()
-			_reset_threat_for_traveler()
+			_enqueue_traveler()
+
+	var queue_stop := BAY_X - (QUEUE_SPACING if customer != null else 0.0)
+	for vehicle in waiting_cars:
+		if not vehicle.at_checkpoint and vehicle != world.seized_vehicle:
+			var target_x := maxf(vehicle.position.x, queue_stop)
+			_move_traffic(vehicle, minf(target_x, vehicle.position.x + vehicle.pace * delta), delta)
+			if vehicle.position.x >= target_x - 0.04:
+				if customer == null and vehicle == waiting_cars.front():
+					_start_inspection(vehicle)
+					break
+				_wait_for_inspection(vehicle, delta)
+		queue_stop = minf(queue_stop, minf(vehicle.position.x, vehicle.blocked_at)) - QUEUE_SPACING
+
+	if customer != null and customer.at_checkpoint and not traveler_greeted:
+		_wait_for_inspection(customer, delta)
 
 	for index in range(road_cars.size() - 1, -1, -1):
 		var vehicle := road_cars[index]
 		var x := vehicle.position.x
+		if vehicle in waiting_cars or vehicle == world.seized_vehicle or (vehicle.at_checkpoint and not vehicle.impounded):
+			continue
 		if vehicle != customer and absf(x - at.x) > 144.0:
 			vehicle.queue_free()
 			road_cars.remove_at(index)
 			continue
-		if vehicle.at_checkpoint or vehicle == world.seized_vehicle:
+		if vehicle.impounded:
+			continue
+		if vehicle.turning:
+			var lane := _lane_z(vehicle, x)
+			var target_z := move_toward(vehicle.position.z, lane, 3.6 * delta)
+			vehicle.move_and_collide(Vector3(0, 0, target_z - vehicle.position.z))
+			vehicle.turning = absf(vehicle.position.z - lane) > 0.05
 			continue
 		var movement := -vehicle.direction if vehicle.turned_back else vehicle.direction
-		var next_x := x + movement * vehicle.pace * delta
-		if vehicle.checkpoint_visit and not vehicle.departing:
-			next_x = minf(next_x, BAY_X)
-		var next := Vector3(next_x, vehicle.position.y, _lane_z(vehicle, next_x))
-		var motion := next - vehicle.position
-		if motion.length_squared() > 0.000001:
-			var heading := -motion if vehicle.turned_back and x > -30.0 else motion
-			var yaw := atan2(-heading.x, -heading.z)
-			vehicle.rotation.y = lerp_angle(vehicle.rotation.y, yaw, minf(1.0, delta * 18.0))
-			vehicle.move_and_collide(motion)
-		if vehicle.checkpoint_visit and not vehicle.departing and vehicle.position.x >= BAY_X - 0.02:
-			vehicle.at_checkpoint = true
-			_customer_steps_out()
-		if vehicle.departing and vehicle == customer:
-			if malicious and not vehicle.turned_back and vehicle.position.x > GATE_X + 4.0:
-				vehicle.at_checkpoint = true
-				vehicle.departing = false
-				_customer_steps_out(false)
-				customer_waypoint = customer_path.size()
-				customer_person.global_position = _customer_step()
-				customer_ready = false
-				attack_after_gate = true
-				_begin_attack()
-				continue
-			if (vehicle.turned_back and vehicle.position.x < -40.0) or (not vehicle.turned_back and vehicle.position.x > 36.0):
+		_move_traffic(vehicle, x + movement * vehicle.pace * delta, delta)
+		if vehicle == customer and vehicle.departing:
+			if vehicle.hostile and not vehicle.turned_back and vehicle.position.x > GATE_X + 4.0:
+				_launch_pursuer(vehicle)
+			elif (vehicle.turned_back and vehicle.position.x < -40.0) or (not vehicle.turned_back and vehicle.position.x > 36.0):
 				customer = null
 				_announce_shift_end()
 
 
+func _move_traffic(vehicle: RoadCar, next_x: float, delta: float) -> void:
+	var motion := Vector3(next_x, vehicle.position.y, _lane_z(vehicle, next_x)) - vehicle.position
+	if motion.length_squared() <= 0.000001:
+		return
+	var heading := -motion if vehicle.turned_back else motion
+	var yaw := atan2(-heading.x, -heading.z)
+	vehicle.rotation.y = lerp_angle(vehicle.rotation.y, yaw, minf(1.0, delta * 18.0))
+	vehicle.move_and_collide(motion)
+
+
+func _enqueue_traveler() -> void:
+	if customer_number % 15 == 0:
+		malicious_slot = encounter_rng.randi_range(0, 14)
+	var vehicle := _spawn_road_car(ARRIVAL_X, 1.0, true)
+	vehicle.hostile = customer_number % 15 == malicious_slot
+	vehicle.coat = ["pickup", "sedan", "trim", "bark"][world.rng.randi_range(0, 3)]
+	waiting_cars.append(vehicle)
+	customer_number += 1
+	arrivals += 1
+	customer_timer = world.rng.randf_range(6.5, 9.0)
+
+
+func _start_inspection(vehicle: RoadCar) -> void:
+	waiting_cars.pop_front()
+	customer = vehicle
+	vehicle.at_checkpoint = true
+	traveler_greeted = false
+	papers_seen = false
+	manifest_seen = false
+	traveler_coat = vehicle.coat
+	malicious = vehicle.hostile
+	_make_inspection_record()
+	_prepare_traveler_line()
+	_customer_steps_out()
+
+
+func _wait_for_inspection(vehicle: RoadCar, delta: float) -> void:
+	if not vehicle.hostile:
+		return
+	vehicle.wait_time += delta
+	if vehicle.wait_time >= QUEUE_PATIENCE:
+		_launch_pursuer(vehicle)
+
+
 func _prepare_traveler_line() -> void:
-	if customer_number % 5 == 0:
+	if (customer_number - 1) % 5 == 0:
 		unsettling_slot = world.rng.randi_range(0, 4)
 	customer_line = ""
-	if customer_number % 5 == unsettling_slot:
+	if (customer_number - 1) % 5 == unsettling_slot:
 		customer_line = UNSETTLING_LINES[world.rng.randi_range(0, UNSETTLING_LINES.size() - 1)]
-	customer_number += 1
 
 
 func _customer_steps_out(show_cargo := true) -> void:
-	customer_person = CharacterBody3D.new()
-	customer_person.collision_layer = 2
-	customer_person.motion_mode = CharacterBody3D.MOTION_MODE_FLOATING
-	var collider := CollisionShape3D.new()
-	var capsule := CapsuleShape3D.new()
-	capsule.radius = 0.24
-	capsule.height = 1.79
-	collider.shape = capsule
-	collider.position.y = 0.87
-	customer_person.add_child(collider)
-	add_child(customer_person)
-	customer_person.global_position = _customer_seat()
-	customer_person.scale = Vector3.ONE * 0.90
+	customer_person = _make_traveler_body(_customer_seat())
 	if show_cargo:
 		_show_vehicle_cargo(customer)
 	customer_legs = _make_person_model(customer_person, preload("res://assets/customer_face.png"), traveler_coat)
@@ -877,93 +922,127 @@ func _customer_steps_out(show_cargo := true) -> void:
 	customer_returning = false
 
 
-func _reset_threat_for_traveler() -> void:
-	var position_in_group := (customer_number - 1) % 15
-	if position_in_group == 0:
-		malicious_slot = encounter_rng.randi_range(0, 14)
-	malicious = position_in_group == malicious_slot
-	attack_after_gate = false
-	threat_state = Threat.NONE
+func _make_traveler_body(at: Vector3) -> CharacterBody3D:
+	var person := CharacterBody3D.new()
+	person.collision_layer = 2
+	person.motion_mode = CharacterBody3D.MOTION_MODE_FLOATING
+	var collider := CollisionShape3D.new()
+	var capsule := CapsuleShape3D.new()
+	capsule.radius = 0.24
+	capsule.height = 1.79
+	collider.shape = capsule
+	collider.position.y = 0.87
+	person.add_child(collider)
+	add_child(person)
+	person.global_position = at
+	person.scale = Vector3.ONE * 0.90
+	return person
 
 
 func is_game_lost() -> bool:
 	return threat_state == Threat.LOST
 
 
-func _begin_attack() -> void:
-	threat_state = Threat.STALK
-	threat_timer = 0.0
-	customer_ready = false
-	customer_waypoint = customer_path.size()
-	if checking_inspection:
-		_close_inspection()
-	var blade: MeshInstance3D = world._box(customer_person, Vector3(-0.38, 0.83, 0.23), Vector3(0.035, 0.048, 0.28), "steel")
+func _launch_pursuer(vehicle: RoadCar) -> void:
+	var pursuer := Pursuer.new()
+	pursuer.vehicle = vehicle
+	if vehicle == customer and is_instance_valid(customer_person):
+		pursuer.body = customer_person
+		pursuer.legs.assign(customer_legs)
+	else:
+		pursuer.body = _make_traveler_body(vehicle.to_global(Vector3(1.42, -0.04, 0.06)))
+		pursuer.legs = _make_person_model(pursuer.body, preload("res://assets/customer_face.png"), vehicle.coat)
+	vehicle.at_checkpoint = true
+	vehicle.blocked_at = vehicle.position.x
+	vehicle.departing = false
+	if vehicle == customer:
+		if checking_inspection:
+			_close_inspection()
+		customer = null
+		customer_person = null
+		customer_legs.clear()
+		customer_ready = false
+		customer_returning = false
+		threat_state = Threat.NONE
+		if vehicle.position.x <= BAY_X + 0.05:
+			waiting_cars.push_front(vehicle)
+	if vehicle.cargo != null:
+		vehicle.cargo.hide()
+	if vehicle.trunk_lid != null:
+		vehicle.trunk_lid.rotation.x = 0.0
+	var blade: MeshInstance3D = world._box(pursuer.body, Vector3(-0.38, 0.83, 0.23), Vector3(0.035, 0.048, 0.28), "steel")
 	blade.rotation.x = -0.32
+	pursuers.append(pursuer)
 
 
 func _update_threat(delta: float, at: Vector3, player: CharacterBody3D, driving: bool) -> void:
 	if threat_state == Threat.DELAY:
 		threat_timer -= delta
-		if threat_timer > 0.0:
-			return
-		_begin_attack()
-	if threat_state != Threat.STALK or not is_instance_valid(customer_person):
-		return
-	threat_timer += delta
-	var approach := at - customer_person.global_position
-	approach.y = 0.0
-	if not driving and threat_timer >= (0.15 if attack_after_gate else 0.8) and approach.length_squared() < 0.81:
-		var sight := PhysicsRayQueryParameters3D.create(
-			customer_person.global_position + Vector3.UP, player.global_position + Vector3.UP, 1,
-			[customer_person.get_rid(), player.get_rid()]
-		)
-		if get_world_3d().direct_space_state.intersect_ray(sight).is_empty():
-			_end_shift(approach)
-			return
-	if approach.length_squared() < 0.04:
-		return
-	var direction := approach.normalized()
-	var pace := 10.0 if attack_after_gate else (1.45 if threat_timer < 3.4 else 5.65)
-	customer_person.velocity = direction * pace
-	if customer_person.test_move(customer_person.global_transform, direction * 0.28):
-		for side in [-1.0, 1.0]:
-			var detour := direction.rotated(Vector3.UP, side * 1.0)
-			if not customer_person.test_move(customer_person.global_transform, detour * 0.28):
-				customer_person.velocity = detour * pace
-				break
-	customer_person.move_and_slide()
-	customer_person.rotation.y = lerp_angle(customer_person.rotation.y, atan2(direction.x, direction.z), minf(1.0, delta * 10.0))
-	customer_stride += delta * (8.0 if pace < 2.0 else 18.0)
-	for i in customer_legs.size():
-		customer_legs[i].rotation.x = sin(customer_stride + i * PI) * 0.37
+		if threat_timer <= 0.0:
+			_launch_pursuer(customer)
+	for pursuer in pursuers:
+		pursuer.elapsed += delta
+		var body := pursuer.body
+		var approach := at - body.global_position
+		approach.y = 0.0
+		if not driving and pursuer.elapsed >= 0.15 and approach.length_squared() < 0.81:
+			var sight := PhysicsRayQueryParameters3D.create(
+				body.global_position + Vector3.UP, player.global_position + Vector3.UP, 1,
+				[body.get_rid(), player.get_rid()]
+			)
+			if get_world_3d().direct_space_state.intersect_ray(sight).is_empty():
+				_end_shift(approach)
+				return
+		if approach.length_squared() < 0.04:
+			continue
+		var direction := approach.normalized()
+		var pace: float = world.RUN_SPEED * 1.5
+		body.velocity = direction * pace
+		if body.test_move(body.global_transform, direction * 0.28):
+			for side in [-0.9, 0.9, -1.65, 1.65]:
+				var detour := direction.rotated(Vector3.UP, side)
+				if not body.test_move(body.global_transform, detour * 0.28):
+					body.velocity = detour * pace
+					break
+		body.move_and_slide()
+		body.rotation.y = lerp_angle(body.rotation.y, atan2(direction.x, direction.z), minf(1.0, delta * 10.0))
+		pursuer.stride += delta * 18.0
+		for i in pursuer.legs.size():
+			pursuer.legs[i].rotation.x = sin(pursuer.stride + i * PI) * 0.37
 
 
 func hit_attacker(body: Object) -> void:
-	if threat_state != Threat.STALK or body != customer_person:
-		return
-	threat_state = Threat.NONE
-	customer_person.queue_free()
-	customer_person = null
-	customer_legs.clear()
-	awaiting_impound = true
-	_set_notice("E AT THE DRIVER DOOR. PARK THE VEHICLE OFF THE ROAD.")
+	for pursuer in pursuers:
+		if body == pursuer.body:
+			pursuer.body.queue_free()
+			impound_cars.append(pursuer.vehicle)
+			pursuers.erase(pursuer)
+			_set_notice("E AT THE DRIVER DOOR. PARK THE VEHICLE OFF THE ROAD.")
+			return
 
 
-func available_impound() -> CharacterBody3D:
-	return customer if awaiting_impound else null
+func available_impound(at: Vector3) -> CharacterBody3D:
+	var nearest: RoadCar
+	var distance := 3.2
+	for vehicle in impound_cars:
+		var reach := at.distance_to(vehicle.to_global(Vector3(-0.9, 0, 0)))
+		if reach < distance:
+			distance = reach
+			nearest = vehicle
+	return nearest
 
 
 func parked_impound(vehicle: CharacterBody3D) -> void:
-	if not awaiting_impound or vehicle != customer:
+	if vehicle not in impound_cars:
 		return
 	for corner in [Vector3(-1.0, 0, -2.1), Vector3(1.0, 0, -2.1), Vector3(-1.0, 0, 2.1), Vector3(1.0, 0, 2.1)]:
 		if world._distance_from_road(vehicle.to_global(corner)) < world.ROAD_HALF_WIDTH + 0.4:
 			_set_notice("MOVE THE ENTIRE VEHICLE OFF THE ROAD.")
 			return
 	impounds += 1
-	awaiting_impound = false
-	customer = null
-	customer_timer = 4.0
+	impound_cars.erase(vehicle)
+	waiting_cars.erase(vehicle)
+	vehicle.impounded = true
 	_set_notice("VEHICLE IMPOUNDED.")
 	_announce_shift_end()
 
@@ -1049,7 +1128,7 @@ func _update_customer_person(delta: float) -> void:
 			customer.trunk_lid.rotation.x = 0.0
 		customer.at_checkpoint = false
 		customer.departing = true
-		customer_timer = world.rng.randf_range(12.0, 20.0)
+		customer.turning = customer.turned_back
 	else:
 		customer_ready = true
 		for leg in customer_legs:
@@ -1064,7 +1143,7 @@ func _lane_z(vehicle: RoadCar, x: float) -> float:
 		var merge := 1.0 - smoothstep(BAY_X, 33.0, x)
 		lane += 2.20 * pull_in * merge
 	if vehicle.turned_back:
-		lane -= 2.52 * smoothstep(30.0, 43.0, -x)
+		return world._road_z(x) - 1.26
 	return lane
 
 
@@ -1079,8 +1158,8 @@ func _spawn_road_car(x: float, direction: float, for_checkpoint: bool) -> RoadCa
 	var model_index: int = world.rng.randi_range(0, traffic_models.size() - 1)
 	vehicle.pickup = model_index == 1
 	_add_traffic_visuals(vehicle, model_index)
-	var plate := vehicle_plate if for_checkpoint else _random_plate()
-	_add_vehicle_plate(vehicle, plate)
+	vehicle.plate = _random_plate()
+	_add_vehicle_plate(vehicle, vehicle.plate)
 	if for_checkpoint and not vehicle.pickup:
 		vehicle.trunk_lid = Node3D.new()
 		vehicle.add_child(vehicle.trunk_lid)
@@ -1165,9 +1244,12 @@ func _build_traffic_model(pickup: bool) -> ArrayMesh:
 	var paint := "pickup" if pickup else "sedan"
 	var rear := 0.79 if pickup else 0.64
 	world._shell(vehicle, paint, [
-		[-2.05, 0.80, 0.36, 0.72], [-1.76, 0.88, 0.32, 0.83],
-		[-0.85, 0.90, 0.31, 0.85], [1.74, 0.87, 0.32, rear],
-		[2.13, 0.81, 0.36, 0.69]
+		[-2.10, 0.71, 0.34, 0.61], [-1.96, 0.82, 0.32, 0.73],
+		[-1.64, 0.90, 0.30, 0.78 if pickup else 0.72],
+		[-0.85, 0.90, 0.29, 0.87 if pickup else 0.81],
+		[0.54, 0.86, 0.29, 0.84 if pickup else 0.77],
+		[1.42, 0.90, 0.30, rear], [1.90, 0.87, 0.32, rear],
+		[2.13, 0.78, 0.37, rear - 0.025]
 	], 0.12)
 	if pickup:
 		world._shell(vehicle, "glass", [[-0.94, 0.74, 0.80, 0.91], [-0.48, 0.68, 0.82, 1.49], [0.61, 0.68, 0.82, 1.49]], 0.04)
@@ -1180,15 +1262,32 @@ func _build_traffic_model(pickup: bool) -> ArrayMesh:
 		world._shell(vehicle, "glass", [[-0.93, 0.76, 0.81, 0.88], [-0.36, 0.66, 0.81, 1.36], [0.72, 0.66, 0.81, 1.36], [1.35, 0.75, 0.76, 0.86]], 0.05)
 		world._box(vehicle, Vector3(0, 1.36, 0.17), Vector3(1.36, 0.065, 1.13), paint)
 	for side in [-1.0, 1.0]:
+		var pillar: MeshInstance3D = world._box(vehicle, Vector3(side * 0.695, 1.13, 0.17 if pickup else 0.25), Vector3(0.039, 0.48 if pickup else 0.40, 0.075), "trim")
+		pillar.rotation.z = side * 0.08
+		world._box(vehicle, Vector3(side * 0.84, 0.84, -0.52), Vector3(0.18, 0.061, 0.079), paint)
+		world._box(vehicle, Vector3(side * 0.93, 0.89, -0.52), Vector3(0.13, 0.082, 0.14), "trim")
+		world._box(vehicle, Vector3(side * 0.93, 0.90, -0.448), Vector3(0.095, 0.052, 0.012), "steel")
+		world._box(vehicle, Vector3(side * 0.873, 0.70, 0.40), Vector3(0.028, 0.041, 0.15), "steel")
+		world._box(vehicle, Vector3(side * 0.87, 0.39, 0.06), Vector3(0.035, 0.09, 1.70), "trim")
 		for z in [-1.27, 1.35]:
 			var tire: MeshInstance3D = world._cylinder(vehicle, Vector3(side * 0.84, 0.34, z), 0.34, 0.24, "tire")
 			tire.rotation.z = PI / 2
 			var hub: MeshInstance3D = world._cylinder(vehicle, Vector3(side * 0.969, 0.34, z), 0.19, 0.027, "steel")
 			hub.rotation.z = PI / 2
+			var inset: MeshInstance3D = world._cylinder(vehicle, Vector3(side * 0.985, 0.34, z), 0.14, 0.025, "trim")
+			inset.rotation.z = PI / 2
+			for spoke_index in range(5):
+				var angle := TAU * spoke_index / 5.0
+				var spoke: MeshInstance3D = world._box(vehicle, Vector3(side * 1.002, 0.34 + cos(angle) * 0.078, z + sin(angle) * 0.078), Vector3(0.018, 0.124, 0.029), "steel")
+				spoke.rotation.x = angle
 		var lamp: MeshInstance3D = world._box(vehicle, Vector3(side * 0.57, 0.65, -2.067), Vector3(0.34, 0.10, 0.05), "light")
 		lamp.material_override = lights
 		world._box(vehicle, Vector3(side * 0.61, 0.67, 2.134), Vector3(0.24, 0.12, 0.035), "red")
-	world._box(vehicle, Vector3(0, 0.45, -2.04), Vector3(1.59, 0.12, 0.15), "steel")
+	world._box(vehicle, Vector3(0, 0.57, -2.095), Vector3(0.72 if pickup else 0.55, 0.19, 0.044), "trim")
+	for slat in range(3):
+		world._box(vehicle, Vector3(0, 0.515 + slat * 0.055, -2.122), Vector3(0.64 if pickup else 0.49, 0.016, 0.023), "steel")
+	world._box(vehicle, Vector3(0, 0.43, -2.06), Vector3(1.60, 0.095, 0.14), "steel")
+	world._box(vehicle, Vector3(0, 0.43, 2.09), Vector3(1.58, 0.10, 0.14), "trim")
 	# Each material becomes one surface, shared by all cars of this model.
 	var surfaces: Dictionary[Material, SurfaceTool] = {}
 	for part: MeshInstance3D in vehicle.get_children():
